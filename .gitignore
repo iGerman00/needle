@@ -1,3 +1,4 @@
 /target
 /training/data
 *.png.tmp
+/dist
