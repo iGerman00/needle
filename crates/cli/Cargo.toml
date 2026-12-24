@@ -1,0 +1,11 @@
+[package]
+name = "needle-cli"
+description = "Key, tempo and more from the command line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+needle-core.workspace = true
+needle-library.workspace = true

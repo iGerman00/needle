@@ -1,0 +1,23 @@
+[package]
+name = "needle"
+description = "Find the key, tempo and character of every sound you own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+needle-core.workspace = true
+needle-library.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit"] }
+cpal = "0.18"
+rfd = "0.18"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+opener = { version = "0.8", features = ["reveal"] }
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+drag = "2.2"

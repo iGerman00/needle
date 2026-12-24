@@ -1,0 +1,87 @@
+# file name | tempo | key ("-" where published values disagree). Half and double tempo are scored separately.
+Michael Jackson - Billie Jean|117|F#m
+Alan Walker - Faded.mp3|90|D#m
+Alan Walker - The Spectre|128|C#m
+Avicii - Levels (Radio Edit)|126|C#m
+Avicii - Wake Me Up|124|Bm
+Avicii - Hey Brother|125|Gm
+Avicii - The Nights|126|F#
+Avicii - Waiting For Love|128|F#m
+Avicii - Without You|134|-
+Avicii - SOS|100|-
+Avicii - Lonely Together.mp3|103|-
+Avicii - Fade Into Darkness|128|-
+Avicii - I Could Be The One|128|-
+Avicii - Silhouettes|128|-
+David Guetta - Titanium (feat. Sia).mp3|126|D#
+Major Lazer - Lean On|98|Gm
+Martin Garrix - Animals|128|-
+The Chainsmokers - Closer|95|G#
+The Chainsmokers - Don't Let Me Down|160|-
+Zedd - Clarity|128|G#
+Armin van Buuren - This Is What It Feels Like|130|-
+Calvin Harris - Feel So Close|128|-
+Calvin Harris - This Is What You Came For|124|Am
+Calvin Harris - How Deep Is Your Love|122|-
+Cartoon - On & On|174|-
+Coldplay - A Sky Full of Stars|125|F#
+Post Malone - Sunflower|90|D
+Backstreet Boys - I Want It That Way|99|A
+Beyoncé - Halo|80|A
+Beyoncé - Crazy In Love|99|Dm
+Britney Spears - ...Baby One More Time|93|Cm
+Britney Spears - Toxic|143|Cm
+Britney Spears - Womanizer|139|C#m
+Cascada - Everytime We Touch|142|-
+Coldplay - Yellow|173|B
+Eminem - The Real Slim Shady|104.5|-
+Eminem - Without Me|112|-
+Eminem - Lose Yourself|171|Dm
+Eminem - Till I Collapse|171|-
+Eminem - Mockingbird|84|Em
+Eminem - We Made You|114|-
+Lady Gaga - Poker Face|119|G#m
+Linkin Park - In the End|105|D#m
+Rihanna - Umbrella|174|A#m
+The Killers - Mr. Brightside|148|C#
+Yellowcard - Ocean Avenue|174|-
+The Weeknd - Blinding Lights|171|Fm
+4 Non Blondes - What's Up|134|A
+Eric Prydz - Call On Me|126|-
+Bryan Adams - Summer Of '69.mp3|139|D
+Haddaway - What Is Love|124|Gm
+Don Omar - Danza Kuduro|130|-
+Harry Styles - Watermelon Sugar|95|Dm
+Flo Rida - Club Can't Handle Me|128|-
+Flo Rida - Whistle|104|-
+David Guetta - Memories|130|-
+Iyaz - Replay|91|-
+Jennifer Lopez - On The Floor|130|-
+Ke$ha - Die Young|128|-
+3 Doors Down - Kryptonite|100|Bm
+3 Doors Down - Here Without You|144|Bm
+50 Cent - In Da Club|90|-
+Amy Winehouse - Rehab|145|C
+Avril Lavigne - Complicated|156|F
+blink-182 - All The Small Things|149|C
+blink-182 - I Miss You|110|-
+Carrie Underwood - Before He Cheats|148|F#m
+Christina Aguilera - Genie in a Bottle|176|-
+Ciara - 1, 2 Step|113|-
+Counting Crows - Accidentally In Love|138|G
+Crazy Town - Butterfly|103|-
+Destiny's Child - Survivor|161|-
+Eagle-Eye Cherry - Save Tonight|120|Am
+Evanescence - Bring Me To Life|95|Em
+Fall Out Boy - Dance, Dance|114|-
+Fall Out Boy - Sugar, We're Goin Down|162|-
+Fatboy Slim - Praise You|110|-
+Fatboy Slim - The Rockafeller Skank|153|-
+Green Day - American Idiot|186|G#
+Green Day - Basket Case|170|D#
+Jimmy Eat World - The Middle|162|D
+Paramore - Misery Business|173|-
+My Chemical Romance - Teenagers|112|E
+The All-American Rejects - Dirty Little Secret|144|-
+We The Kings - Check Yes, Juliet|167|-
+Lit - My Own Worst Enemy|104|-

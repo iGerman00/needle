@@ -1,0 +1,51 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x64 }
+          - { os: windows-latest, name: windows-x64 }
+          - { os: macos-latest, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          cp LICENSE-MIT crates/app/assets/OFL.txt out/
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/needle.exe target/release/needle-cli.exe out/
+          elif [ "$RUNNER_OS" = macOS ]; then
+            app=out/Needle.app/Contents
+            mkdir -p $app/MacOS $app/Resources
+            cp target/release/needle $app/MacOS/
+            cp packaging/Info.plist $app/
+            mkdir icon.iconset
+            sips -z 256 256 crates/app/assets/icon.png --out icon.iconset/icon_256x256.png
+            cp crates/app/assets/icon.png icon.iconset/icon_512x512.png
+            iconutil -c icns icon.iconset -o $app/Resources/needle.icns
+            codesign --force --deep --sign - out/Needle.app
+            cp target/release/needle-cli out/
+          else
+            cp target/release/needle target/release/needle-cli packaging/needle.desktop crates/app/assets/icon.png out/
+          fi
+          tar -czf needle-${{ matrix.name }}.tar.gz -C out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: needle-${{ matrix.name }}
+          path: needle-${{ matrix.name }}.tar.gz

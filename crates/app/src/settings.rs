@@ -1,0 +1,104 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use needle_core::Notation;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Effort {
+    /// One worker.
+    Gentle,
+    #[default]
+    Balanced,
+    Everything,
+}
+
+impl Effort {
+    pub const ALL: [Self; 3] = [Self::Gentle, Self::Balanced, Self::Everything];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gentle => "Gentle",
+            Self::Balanced => "Balanced",
+            Self::Everything => "Full speed",
+        }
+    }
+
+    pub fn threads(self) -> usize {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        match self {
+            Self::Gentle => 1,
+            Self::Balanced => (cores / 2).clamp(1, 8),
+            Self::Everything => cores,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub folders: Vec<PathBuf>,
+    pub notation: Notation,
+    pub trust_labels: bool,
+    pub autoplay: bool,
+    pub level_previews: bool,
+    pub reduce_motion: bool,
+    pub effort: Effort,
+    pub volume: f32,
+    pub window: [f32; 2],
+    /// Tempo corrections made by hand, by path.
+    pub tempo_fixes: BTreeMap<String, f32>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            notation: Notation::Sharps,
+            trust_labels: true,
+            autoplay: true,
+            level_previews: false,
+            reduce_motion: false,
+            effort: Effort::Balanced,
+            volume: 0.8,
+            window: [1240.0, 800.0],
+            tempo_fixes: BTreeMap::new(),
+        }
+    }
+}
+
+pub fn config_file() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Needle").join("settings.json")
+}
+
+pub fn cache_file() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("Needle").join("results.redb")
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
+        match serde_json::from_str::<Self>(&text) {
+            Ok(mut s) => {
+                s.volume = s.volume.clamp(0.0, 1.0);
+                s.window = [s.window[0].clamp(880.0, 8000.0), s.window[1].clamp(560.0, 8000.0)];
+                s
+            }
+            Err(_) => {
+                // Keep the unreadable file for the person to recover from.
+                let _ = std::fs::rename(path, path.with_extension("unreadable.json"));
+                Self::default()
+            }
+        }
+    }
+
+    /// Written beside the target, then swapped in, so a crash cannot leave half a file.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(temp, path)
+    }
+}

@@ -1,0 +1,296 @@
+//! The sound list. Only visible rows are laid out, so its cost does not grow
+//! with the size of the library.
+
+use eframe::egui::{self, Align2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use needle_core::{Form, Kind, Mode};
+use needle_library::Status;
+
+use crate::app::{App, clock, show_bpm};
+use crate::motion::{QUICK, SMOOTH};
+use crate::theme::*;
+use crate::view::Column;
+use crate::widgets::{self, icons};
+
+const ROW: f32 = 34.0;
+const HEAD: f32 = 28.0;
+
+struct Columns {
+    wave: Rect,
+    name: Rect,
+    kind: Option<Rect>,
+    key: Rect,
+    tempo: Rect,
+    length: Option<Rect>,
+    loudness: Option<Rect>,
+}
+
+impl Columns {
+    fn new(row: Rect) -> Self {
+        let mut right = row.right() - 14.0;
+        let mut take = |w: f32| {
+            let r = Rect::from_min_max(pos2(right - w, row.top()), pos2(right, row.bottom()));
+            right -= w;
+            r
+        };
+        let w = row.width();
+        let loudness = (w > 690.0).then(|| take(62.0));
+        let length = (w > 560.0).then(|| take(62.0));
+        let tempo = take(58.0);
+        let key = take(78.0);
+        let kind = (w > 460.0).then(|| take(92.0));
+        let wave = Rect::from_min_size(pos2(row.left() + 34.0, row.top()), vec2(if w > 620.0 { 84.0 } else { 0.0 }, row.height()));
+        let name = Rect::from_min_max(pos2(wave.right() + if w > 620.0 { 12.0 } else { 0.0 }, row.top()), pos2(right - 10.0, row.bottom()));
+        Self { wave, name, kind, key, tempo, length, loudness }
+    }
+}
+
+impl App {
+    pub fn list(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
+        let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD));
+        self.list_head(ui, head);
+        let body_rect = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(body_rect));
+        ui.set_clip_rect(body_rect.intersect(ui.clip_rect()));
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        let total = self.rows.len();
+        let place = self.selected.and_then(|s| self.rows.iter().position(|r| *r == s));
+
+        egui::ScrollArea::vertical().id_salt("list").auto_shrink(false).show_viewport(&mut ui, |ui, view| {
+            ui.set_height(total as f32 * ROW + 6.0);
+            let origin = ui.min_rect().min;
+            let width = ui.available_width();
+            let at = |i: usize| Rect::from_min_size(pos2(origin.x, origin.y + i as f32 * ROW), vec2(width, ROW));
+
+            // The highlight is one object that slides between rows.
+            if let Some(i) = place {
+                let target = i as f32;
+                let y = self.motion.to("selection", target, SMOOTH);
+                // Long jumps snap; sliding past hundreds of rows is noise.
+                let y = if (y - target).abs() > 12.0 { target } else { y };
+                let r = Rect::from_min_size(pos2(origin.x, origin.y + y * ROW), vec2(ui.available_width(), ROW)).shrink2(vec2(4.0, 1.0));
+                let p = ui.painter();
+                p.rect_filled(r, 4, mix(WELL, LAMP, 0.17));
+                p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(3.0, r.height() - 10.0)), 2, LAMP);
+                if std::mem::take(&mut self.scroll_to_selected) {
+                    ui.scroll_to_rect(at(i).expand2(vec2(0.0, ROW * 1.5)), None);
+                }
+            } else {
+                self.scroll_to_selected = false;
+            }
+
+            let first = (view.top() / ROW).floor().max(0.0) as usize;
+            let last = ((view.bottom() / ROW).ceil() as usize).min(total);
+            for i in first..last {
+                self.row(ui, at(i), i, frame);
+            }
+        });
+        gradient(ui.painter(), Rect::from_min_size(body_rect.min, vec2(body_rect.width(), 6.0)), dark(60), dark(0));
+    }
+
+    fn list_head(&mut self, ui: &mut Ui, rect: Rect) {
+        let c = Columns::new(rect);
+        let head = |app: &mut App, r: Rect, name: &str, column: Column, right: bool| {
+            let hit = ui.interact(r, egui::Id::unique(("head", name)), Sense::click());
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {name}")));
+            let on = app.sort.0 == column;
+            let ink = if on { LAMP } else if hit.hovered() { LEGEND } else { QUIET };
+            let p = ui.painter();
+            let t = if right {
+                p.text(pos2(r.right(), r.center().y), Align2::RIGHT_CENTER, name, legend(12.5), ink)
+            } else {
+                p.text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, name, legend(12.5), ink)
+            };
+            if on {
+                let turn = app.motion.to("sort arrow", if app.sort.1 { 1.0 } else { -1.0 }, QUICK);
+                let c = if right { pos2(t.left() - 8.0, t.center().y) } else { pos2(t.right() + 8.0, t.center().y) };
+                p.add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -1.8 * turn), c + vec2(3.5, -1.8 * turn), c + vec2(0.0, 2.6 * turn)], ink, Stroke::NONE));
+            }
+            if hit.clicked() {
+                app.sort = (column, on && !app.sort.1);
+                app.like = None;
+                app.refilter();
+            }
+        };
+        if self.sort.0 == Column::Likeness {
+            let name = self.like.and_then(|i| self.entry(i)).map(|e| e.name.clone()).unwrap_or_default();
+            let clip = ui.painter().with_clip_rect(c.name);
+            clip.text(pos2(c.name.left(), c.name.center().y), Align2::LEFT_CENTER, format!("Most like {name}"), legend(12.5), LAMP);
+        } else {
+            head(self, c.name, "Name", Column::Name, false);
+        }
+        if let Some(r) = c.kind {
+            head(self, r, "Type", Column::Kind, false);
+        }
+        head(self, c.key, "Key", Column::Key, false);
+        head(self, c.tempo, "BPM", Column::Tempo, true);
+        if let Some(r) = c.length {
+            head(self, r, "Length", Column::Length, true);
+        }
+        if let Some(r) = c.loudness {
+            head(self, r, "LUFS", Column::Loudness, true);
+        }
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, dark(110)));
+    }
+
+    fn row(&mut self, ui: &mut Ui, rect: Rect, i: usize, frame: &eframe::Frame) {
+        let id = self.rows[i];
+        let Some(e) = self.entry(id) else { return };
+        let (path, name, status) = (e.path.clone(), e.name.clone(), e.status.clone());
+        let r = ui.interact(rect, egui::Id::unique(("row", id)), Sense::click_and_drag());
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.selected == Some(id), &name));
+        let hover = self.motion.to(("row hover", id), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);
+        let c = Columns::new(rect);
+        let is_playing = self.player.playing() && self.player.path.as_ref() == Some(&path);
+        let is_loaded = self.player.path.as_ref() == Some(&path);
+        let p = ui.painter();
+        if hover > 0.01 && self.selected != Some(id) {
+            p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, light((hover * 13.0) as u8));
+        }
+        let mid = rect.center().y;
+        let play_at = pos2(rect.left() + 20.0, mid);
+        if is_playing {
+            icons::pause(p, play_at, LAMP);
+        } else if hover > 0.05 {
+            icons::play(p, play_at, LEGEND.gamma_multiply(hover));
+        }
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |s| s.0);
+        let failed = matches!(status, Status::Failed(_));
+        // Fade a long name out at the column edge.
+        let galley = p.layout_no_wrap(stem.to_string(), body(13.5), if failed { FAINT } else { LEGEND });
+        let clip = p.with_clip_rect(c.name.intersect(ui.clip_rect()));
+        let over = galley.size().x > c.name.width();
+        clip.galley(pos2(c.name.left(), mid - galley.size().y / 2.0), galley, LEGEND);
+        if over {
+            let base = if self.selected == Some(id) { mix(WELL, LAMP, 0.17) } else { mix(WELL, egui::Color32::WHITE, hover * 0.05) };
+            let edge = Rect::from_min_max(pos2(c.name.right() - 26.0, rect.top() + 2.0), pos2(c.name.right(), rect.bottom() - 2.0));
+            p.add(egui::Shape::gradient_rect(edge, egui::Direction::LeftToRight, [egui::Color32::TRANSPARENT, base]));
+        }
+
+        match &status {
+            Status::Waiting => {
+                // What is on screen is analysed first.
+                if self.asked.insert(id) {
+                    self.lib.prioritise(id as usize);
+                }
+                for r in [Some(c.key), Some(c.tempo), c.kind].into_iter().flatten() {
+                    let x = if r == c.tempo { r.right() - 8.0 } else { r.left() + 4.0 };
+                    p.circle_filled(pos2(x, mid), 1.6, FAINT.gamma_multiply(0.7));
+                }
+            }
+            Status::Failed(why) => {
+                let at = c.kind.unwrap_or(c.key);
+                p.text(pos2(at.left(), mid), Align2::LEFT_CENTER, "Can’t read this file", legend(12.5), FAINT);
+                r.clone().on_hover_text(why.to_string());
+            }
+            Status::Ready(a) => {
+                let shown = self.motion.from(("ready", id), 0.0, 1.0, SMOOTH).clamp(0.0, 1.0);
+                let fade = |c: egui::Color32| c.gamma_multiply(shown);
+                if c.wave.width() > 0.0 {
+                    let part = if is_loaded { self.player.seconds() / a.seconds.max(0.01) } else { 0.0 };
+                    let small: Vec<u8> = a.thumb.chunks(3).map(|t| t.iter().copied().max().unwrap_or(0)).collect();
+                    widgets::wave(p, c.wave.shrink2(vec2(0.0, 7.0)), &small, fade(FAINT), LAMP, part);
+                }
+                let reading = self.reading();
+                if let Some(k) = c.kind {
+                    let (kind, sure) = a.kind(self.settings.trust_labels);
+                    let text = if matches!(kind, Kind::Drums | Kind::Mix) || a.form != Form::Loop { kind.label().to_string() } else { format!("{} loop", kind.label()) };
+                    p.with_clip_rect(k.intersect(ui.clip_rect())).text(pos2(k.left(), mid), Align2::LEFT_CENTER, text, legend(13.0), fade(if sure { QUIET } else { FAINT }));
+                }
+                if let Some(text) = reading.key_text(a) {
+                    let (hour, color) = match reading.key(a) {
+                        Some(k) => (k.camelot_hour() as f32, hour_color(k.camelot_hour(), k.mode == Mode::Minor)),
+                        None => (12.0, CAP),
+                    };
+                    if reading.key(a).is_some() {
+                        widgets::knob(p, pos2(c.key.left() + 8.0, mid), 7.5, hour, fade(color));
+                    } else {
+                        p.circle_filled(pos2(c.key.left() + 8.0, mid), 2.4, fade(QUIET));
+                    }
+                    p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, text, legend(14.5), fade(LEGEND));
+                }
+                if let Some((bpm, _)) = reading.tempo(self.entry(id).expect("row exists"), a) {
+                    p.text(pos2(c.tempo.right(), mid), Align2::RIGHT_CENTER, show_bpm(bpm), legend(14.5), fade(LEGEND));
+                }
+                if let Some(l) = c.length {
+                    p.text(pos2(l.right(), mid), Align2::RIGHT_CENTER, clock(a.seconds), legend(13.0), fade(QUIET));
+                }
+                if let Some(l) = c.loudness {
+                    p.text(pos2(l.right(), mid), Align2::RIGHT_CENTER, format!("{:.1}", a.levels.lufs).replace('-', "−"), legend(13.0), fade(QUIET));
+                }
+            }
+        }
+
+        if r.clicked() {
+            let on_button = r.interact_pointer_pos().is_some_and(|q| q.x < rect.left() + 34.0);
+            if on_button {
+                self.selected = Some(id);
+                self.toggle_play();
+            } else {
+                self.select(id, self.settings.autoplay);
+            }
+        }
+        if r.double_clicked() {
+            self.play(id);
+        }
+        if r.drag_started() {
+            self.drag_out(id, frame);
+        }
+        r.context_menu(|ui| {
+            ui.set_min_width(190.0);
+            if self.selected != Some(id) {
+                self.selected = Some(id);
+            }
+            let ready = status.ready().is_some();
+            let item = |ui: &mut Ui, text: &str, on: bool| {
+                let hit = ui.add_enabled(on, egui::Button::new(text).min_size(vec2(186.0, 0.0))).clicked();
+                if hit {
+                    ui.close();
+                }
+                hit
+            };
+            if item(ui, "Find what goes with this", ready) {
+                self.goes_with(id);
+            }
+            if item(ui, "Find similar sounds", ready) {
+                self.find_similar(id);
+            }
+            ui.separator();
+            if item(ui, "Copy file", true) {
+                self.copy_file(id);
+            }
+            if item(ui, "Copy path", true) {
+                ui.ctx().copy_text(path.display().to_string());
+            }
+            if item(ui, reveal_label(), true) {
+                self.reveal(id);
+            }
+        });
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn drag_out(&mut self, id: u32, frame: &eframe::Frame) {
+        self.selected = Some(id);
+        let Some(path) = self.entry(id).map(|e| e.path.clone()) else { return };
+        let image = drag::Image::Raw(include_bytes!("../assets/drag.png").to_vec());
+        if let Err(e) = drag::start_drag(frame, drag::DragItem::Files(vec![path]), image, |_, _| {}, drag::Options::default()) {
+            self.say(format!("Could not start dragging: {e}"));
+        }
+    }
+
+    /// Linux windowing offers no portable way to start a file drag; copying works everywhere.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn drag_out(&mut self, id: u32, _: &eframe::Frame) {
+        self.selected = Some(id);
+        self.copy_file(id);
+    }
+}
+
+fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in Explorer"
+    } else {
+        "Show in folder"
+    }
+}

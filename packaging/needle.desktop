@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Needle
+Comment=Find the key, tempo and character of every sound you own
+Exec=needle %F
+Icon=needle
+StartupWMClass=needle
+Categories=AudioVideo;Audio;Music;
+MimeType=inode/directory;audio/x-wav;audio/flac;audio/mpeg;audio/x-aiff;audio/ogg;audio/mp4;
