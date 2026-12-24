@@ -13,6 +13,9 @@ pub enum Column {
     Tempo,
     Length,
     Loudness,
+    Energy,
+    Dance,
+    Mood,
     /// Closest to a chosen sound first.
     Likeness,
 }
@@ -21,6 +24,8 @@ pub enum Column {
 pub struct Filter {
     pub text: String,
     pub root: Option<usize>,
+    /// Only sounds added one by one, outside any folder.
+    pub single: bool,
     pub form: Option<Form>,
     pub kinds: Vec<Kind>,
     pub key: Option<Key>,
@@ -33,33 +38,25 @@ pub struct Filter {
 
 impl Default for Filter {
     fn default() -> Self {
-        Self { text: String::new(), root: None, form: None, kinds: Vec::new(), key: None, neighbours: true, tempo: None, octaves: true }
+        Self { text: String::new(), root: None, single: false, form: None, kinds: Vec::new(), key: None, neighbours: true, tempo: None, octaves: true }
     }
 }
 
 impl Filter {
     pub fn narrows(&self) -> bool {
-        !self.text.trim().is_empty() || self.root.is_some() || self.form.is_some() || !self.kinds.is_empty() || self.key.is_some() || self.tempo.is_some()
+        !self.text.trim().is_empty() || self.root.is_some() || self.single || self.form.is_some() || !self.kinds.is_empty() || self.key.is_some() || self.tempo.is_some()
     }
 }
 
-/// How tempo and key are read, with the person's own corrections on top.
+/// How tempo and key are read under the current settings.
 #[derive(Clone, Copy)]
 pub struct Reading<'a> {
     pub settings: &'a Settings,
 }
 
 impl Reading<'_> {
-    pub fn fixed(&self, e: &Entry) -> Option<f32> {
-        if self.settings.tempo_fixes.is_empty() {
-            return None;
-        }
-        self.settings.tempo_fixes.get(e.path.to_string_lossy().as_ref()).copied()
-    }
-
-    /// Source is `None` when the tempo was corrected by hand.
-    pub fn tempo(&self, e: &Entry, a: &Analysis) -> Option<(f32, Option<Source>)> {
-        self.fixed(e).map(|b| (b, None)).or_else(|| a.bpm(self.settings.trust_labels).map(|(b, s)| (b, Some(s))))
+    pub fn tempo(&self, a: &Analysis) -> Option<(f32, Source)> {
+        a.bpm(self.settings.trust_labels)
     }
 
     pub fn kind(&self, a: &Analysis) -> Kind {
@@ -87,14 +84,14 @@ fn word_fits(word: &str, lower: &str, e: &Entry, r: &Reading) -> bool {
         return true;
     }
     let Some(a) = e.status.ready() else { return false };
-    if lower.len() >= 3 && (r.kind(a).label().to_ascii_lowercase().starts_with(lower) || a.form.label().to_ascii_lowercase().starts_with(lower)) {
+    if lower.len() >= 3 && (r.kind(a).label().to_ascii_lowercase().starts_with(lower) || a.form().label().to_ascii_lowercase().starts_with(lower)) {
         return true;
     }
     if let Ok(n) = lower.trim_end_matches("bpm").parse::<f32>() {
-        return n >= 50.0 && r.tempo(e, a).is_some_and(|t| (t.0 - n).abs() < 0.5);
+        return n >= 50.0 && r.tempo(a).is_some_and(|t| (t.0 - n).abs() < 0.5);
     }
     if let Some((lo, hi)) = lower.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
-        return r.tempo(e, a).is_some_and(|t| tempo_fits(t.0, (lo, hi), false));
+        return r.tempo(a).is_some_and(|t| tempo_fits(t.0, (lo, hi), false));
     }
     r.key(a).is_some_and(|k| {
         [Notation::Sharps, Notation::Flats].iter().any(|n| k.show(*n) == word || k.long_name(*n).replace(' ', "") == lower)
@@ -103,14 +100,14 @@ fn word_fits(word: &str, lower: &str, e: &Entry, r: &Reading) -> bool {
 }
 
 pub fn passes(e: &Entry, f: &Filter, words: &[(String, String)], r: &Reading) -> bool {
-    if f.root.is_some_and(|root| e.root != root) || !words.iter().all(|(w, l)| word_fits(w, l, e, r)) {
+    if f.root.is_some_and(|root| e.root != root) || (f.single && !e.single) || !words.iter().all(|(w, l)| word_fits(w, l, e, r)) {
         return false;
     }
     if f.form.is_none() && f.kinds.is_empty() && f.key.is_none() && f.tempo.is_none() {
         return true;
     }
     let Some(a) = e.status.ready() else { return false };
-    if f.form.is_some_and(|x| a.form != x) || (!f.kinds.is_empty() && !f.kinds.contains(&r.kind(a))) {
+    if f.form.is_some_and(|x| a.form() != x) || (!f.kinds.is_empty() && !f.kinds.contains(&r.kind(a))) {
         return false;
     }
     if let Some(want) = f.key {
@@ -123,7 +120,7 @@ pub fn passes(e: &Entry, f: &Filter, words: &[(String, String)], r: &Reading) ->
             return false;
         }
     }
-    f.tempo.is_none_or(|range| r.tempo(e, a).is_some_and(|t| tempo_fits(t.0, range, f.octaves)))
+    f.tempo.is_none_or(|range| r.tempo(a).is_some_and(|t| tempo_fits(t.0, range, f.octaves)))
 }
 
 pub fn words(text: &str) -> Vec<(String, String)> {
@@ -190,14 +187,17 @@ pub fn arrange(entries: &[Entry], names: &[u32], f: &Filter, sort: (Column, bool
         let e = &entries[i as usize];
         let a = e.status.ready()?;
         Some(match column {
-            Column::Kind => r.kind(a) as u8 as f32 * 10.0 + a.form as u8 as f32,
+            Column::Kind => r.kind(a) as u8 as f32 * 10.0 + a.form() as u8 as f32,
             Column::Key => match r.key(a) {
                 Some(k) => k.camelot_hour() as f32 * 2.0 + (k.mode == needle_core::Mode::Major) as u8 as f32,
                 None => 100.0 + a.note(r.settings.trust_labels)?.0 as f32,
             },
-            Column::Tempo => r.tempo(e, a)?.0,
+            Column::Tempo => r.tempo(a)?.0,
             Column::Length => a.seconds,
             Column::Loudness => a.levels.lufs,
+            Column::Energy => a.character.energy,
+            Column::Dance => a.character.dance,
+            Column::Mood => a.character.mood,
             Column::Likeness => -like?.similarity(a),
             Column::Name => 0.0,
         })

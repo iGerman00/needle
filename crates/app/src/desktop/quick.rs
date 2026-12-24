@@ -1,0 +1,95 @@
+//! The quick key: Ctrl+Alt+N from anywhere brings Needle up, ready to search.
+
+pub const KEYS: &str = if cfg!(target_os = "macos") { "⌃⌥N" } else { "Ctrl+Alt+N" };
+
+/// Who watches the keyboard for us.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// We do, while Needle is running.
+    Ourselves,
+    /// KDE does, through our app menu entry. Also starts Needle when it is closed.
+    Kde,
+    /// Nobody can: the person binds a key to the `needle` command themselves.
+    ByHand,
+}
+
+pub fn on_kde() -> bool {
+    cfg!(target_os = "linux") && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("kde")))
+}
+
+pub fn way(wayland: bool) -> Way {
+    match (on_kde(), wayland) {
+        (true, _) => Way::Kde,
+        (_, true) => Way::ByHand,
+        _ => Way::Ourselves,
+    }
+}
+
+/// Holds the key for as long as it lives.
+pub struct Watch(#[allow(dead_code)] global_hotkey::GlobalHotKeyManager);
+
+impl Watch {
+    pub fn start(pressed: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+        use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+        let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string())?;
+        manager.register(HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN)).map_err(|e| e.to_string())?;
+        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+            if e.state == HotKeyState::Pressed {
+                pressed();
+            }
+        }));
+        Ok(Self(manager))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub mod menu {
+    //! An app menu entry in the person's own folder, written only when asked for.
+
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    const SHORTCUT: &str = "X-KDE-Shortcuts=Ctrl+Alt+N";
+
+    fn entry() -> Option<PathBuf> {
+        Some(dirs::data_dir()?.join("applications/needle.desktop"))
+    }
+
+    pub fn has_shortcut() -> bool {
+        entry().and_then(|e| std::fs::read_to_string(e).ok()).is_some_and(|t| t.lines().any(|l| l == SHORTCUT))
+    }
+
+    /// Quote for an `Exec` line.
+    fn quoted(p: &Path) -> String {
+        let mut out = String::from("\"");
+        for c in p.to_string_lossy().chars() {
+            match c {
+                '"' | '`' | '$' => out.extend(["\\\\", &c.to_string()]),
+                '\\' => out.push_str("\\\\\\\\"),
+                '%' => out.push_str("%%"),
+                c => out.push(c),
+            }
+        }
+        out + "\""
+    }
+
+    pub fn write(shortcut: bool) -> io::Result<()> {
+        let entry = entry().ok_or(io::ErrorKind::NotFound)?;
+        let icon = dirs::data_dir().ok_or(io::ErrorKind::NotFound)?.join("icons/hicolor/512x512/apps/needle.png");
+        for d in [&entry, &icon].into_iter().filter_map(|f| f.parent()) {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&icon, include_bytes!("../../assets/icon.png"))?;
+        let mut text = include_str!("../../../../packaging/needle.desktop").replace("Exec=needle ", &format!("Exec={} ", quoted(&std::env::current_exe()?)));
+        if shortcut {
+            text = format!("{}\n{SHORTCUT}\n", text.trim_end());
+        }
+        std::fs::write(entry, text)?;
+        if super::on_kde() {
+            // KDE notices new entries by itself, sooner or later. This makes it now.
+            std::thread::spawn(|| std::process::Command::new("kbuildsycoca6").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status());
+        }
+        Ok(())
+    }
+}

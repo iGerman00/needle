@@ -129,5 +129,5 @@ fn run() -> Result<usize, String> {
 fn row(name: &str, a: &Analysis, trust: bool, notation: Notation) -> String {
     let bpm = a.bpm(trust).map_or("-".into(), |b| format!("{}", b.0));
     let key = a.key(trust).map(|k| k.0.show(notation)).or(a.note(trust).map(|n| note_name(n.0, notation).into())).unwrap_or("-".into());
-    format!("{bpm:>6}  {key:<4}  {:<8}  {:<10}  {:>6.1} LUFS  {:>7.2}s  {name}", a.form.label(), a.kind(trust).0.label(), a.levels.lufs, a.seconds)
+    format!("{bpm:>6}  {key:<4}  {:<8}  {:<10}  {:>6.1} LUFS  {:>7.2}s  {name}", a.form().label(), a.kind(trust).0.label(), a.levels.lufs, a.seconds)
 }

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use needle_core::Notation;
@@ -46,8 +45,14 @@ pub struct Settings {
     pub effort: Effort,
     pub volume: f32,
     pub window: [f32; 2],
-    /// Tempo corrections made by hand, by path.
-    pub tempo_fixes: BTreeMap<String, f32>,
+    /// Size of the small window.
+    pub small: [f32; 2],
+    pub compact: bool,
+    /// Check is on show rather than the library.
+    pub checking: bool,
+    pub on_top: bool,
+    /// Watch for the quick key while running, where the desktop does not do it for us.
+    pub quick_key: bool,
 }
 
 impl Default for Settings {
@@ -62,9 +67,22 @@ impl Default for Settings {
             effort: Effort::Balanced,
             volume: 0.8,
             window: [1240.0, 800.0],
-            tempo_fixes: BTreeMap::new(),
+            small: [460.0, 640.0],
+            compact: false,
+            checking: false,
+            on_top: false,
+            quick_key: false,
         }
     }
+}
+
+/// From this width the full console fits; below it the small layout takes over.
+pub const WIDE: f32 = 880.0;
+pub const LEAST: [f32; 2] = [400.0, 380.0];
+
+/// Corrections made by hand. Kept with documents rather than caches.
+pub fn fixes_file() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Needle").join("corrections.json")
 }
 
 pub fn config_file() -> PathBuf {
@@ -81,7 +99,8 @@ impl Settings {
         match serde_json::from_str::<Self>(&text) {
             Ok(mut s) => {
                 s.volume = s.volume.clamp(0.0, 1.0);
-                s.window = [s.window[0].clamp(880.0, 8000.0), s.window[1].clamp(560.0, 8000.0)];
+                s.window = [s.window[0].clamp(WIDE, 8000.0), s.window[1].clamp(560.0, 8000.0)];
+                s.small = [s.small[0].clamp(LEAST[0], WIDE - 1.0), s.small[1].clamp(LEAST[1], 8000.0)];
                 s
             }
             Err(_) => {

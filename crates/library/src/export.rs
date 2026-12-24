@@ -16,6 +16,7 @@ fn source(s: Source) -> &'static str {
         Source::Audio => "audio",
         Source::Name => "name",
         Source::Tag => "tag",
+        Source::You => "corrected",
     }
 }
 
@@ -31,7 +32,7 @@ pub fn csv<'a>(out: &mut dyn Write, rows: impl Iterator<Item = (&'a Path, &'a An
             "{},{},{},{},{},{},{},{},{:.3},{:.1},{:.1},{:.0},{:.0},{:.0},{:.0},{:.0},{}",
             cell(&path.file_name().unwrap_or_default().to_string_lossy()),
             a.kind(trust_labels).0.label(),
-            a.form.label(),
+            a.form().label(),
             bpm.map_or(String::new(), |b| b.0.to_string()),
             bpm.map_or("", |b| source(b.1)),
             key_text.unwrap_or_default(),
@@ -59,6 +60,7 @@ pub fn json<'a>(out: &mut dyn Write, rows: impl Iterator<Item = (&'a Path, &'a A
             o.remove("print");
             o.insert("path".into(), path.to_string_lossy().into());
             o.insert("type".into(), a.kind(trust_labels).0.label().into());
+            o.insert("form".into(), a.form().label().into());
             o.insert("bpm".into(), a.bpm(trust_labels).map(|b| b.0).into());
             o.insert("key".into(), a.key(trust_labels).map(|k| k.0.to_string()).into());
         }

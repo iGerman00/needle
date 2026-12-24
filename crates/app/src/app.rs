@@ -1,7 +1,9 @@
 //! Window layout and the state behind it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,7 +11,10 @@ use eframe::egui::{self, Align2, CornerRadius, Event, Key, Modifiers, Rect, Rich
 use needle_core::{Analysis, Form, Kind, Notation};
 use needle_library::{Entry, Library, export};
 
+use crate::correct::Taps;
+use crate::desktop::{self, Desktop, News, link, quick};
 use crate::motion::{Motion, QUICK, SMOOTH};
+use crate::page::Page;
 use crate::player::Player;
 use crate::settings::{self, Effort, Settings};
 use crate::theme::{self, *};
@@ -21,9 +26,13 @@ const SIDE: f32 = 184.0;
 const STRIP: f32 = 304.0;
 const FOOT: f32 = 30.0;
 const GAP: f32 = 12.0;
+/// Height of the strip along the bottom of the small window.
+const BAR: f32 = 74.0;
 
 pub struct App {
     pub lib: Library,
+    /// The page not on show.
+    pub aside: Page,
     pub settings: Settings,
     saved: Settings,
     pub motion: Motion,
@@ -34,40 +43,105 @@ pub struct App {
     /// Entry the list is sorted by likeness to.
     pub like: Option<u32>,
     pub rows: Vec<u32>,
-    names: Vec<u32>,
+    pub names: Vec<u32>,
     pub selected: Option<u32>,
+    /// Several sounds chosen with Ctrl or Shift, to drag or correct together.
+    pub picked: BTreeSet<u32>,
     pub scroll_to_selected: bool,
     /// Waiting rows already moved to the front of the queue.
     pub asked: HashSet<u32>,
     pub loop_on: bool,
+    /// Playing before it was analysed, so whether to loop is still open.
+    pub loop_open: bool,
     pub knob_turn: f32,
     pub knob_color: egui::Color32,
-    counts: [usize; Kind::ALL.len()],
-    form_counts: [usize; 3],
+    pub counts: [usize; Kind::ALL.len()],
+    pub form_counts: [usize; 3],
     arranged: Instant,
     dirty: bool,
     results_changed: bool,
-    paused: bool,
+    pub paused: bool,
     wide_fonts: bool,
-    checked_names: usize,
+    pub checked_names: usize,
     message: Option<(String, Instant)>,
     silent_since: Option<Instant>,
     last_save: Instant,
+    pub taps: Taps,
+    pub desktop: Desktop,
+    /// Files from another program are over the window.
+    hovering: bool,
+    pub dragging: bool,
+    /// The press that began a drag ends elsewhere, so its release is made up here.
+    let_go: bool,
+    /// Select this sound as soon as it is listed.
+    pub sought: Option<PathBuf>,
+    /// Calls from a second start, and whether Needle was already in front.
+    calls: Receiver<(link::Call, bool)>,
+    focused: Arc<AtomicBool>,
+    /// Brought up by the quick key: Escape puts it away again.
+    called: bool,
+    /// Walking the list from the search box, where Space plays instead of typing.
+    auditioning: bool,
+    watch: Option<quick::Watch>,
+    way: quick::Way,
+    menu_key: bool,
+    choice: Option<Receiver<Choice>>,
+    held: bool,
+    /// Folder numbers that are really files added on their own.
+    pub singles: BTreeSet<usize>,
+}
+
+/// What came back from a file dialog.
+enum Choice {
+    Folder(PathBuf),
+    Files(Vec<PathBuf>),
+    Export(PathBuf),
+    Nothing,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext, settings: Settings, extra: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext, settings: Settings, extra: Vec<PathBuf>, listener: Option<link::Listener>) -> Self {
         let surface = Surface::install(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         // Results arrive in bursts; a short delay folds them into one frame.
         let wake = Arc::new(move || ctx.request_repaint_after(Duration::from_millis(40)));
-        let mut lib = Library::open(&settings::cache_file(), settings.effort.threads(), wake);
-        for f in settings.folders.iter().chain(&extra) {
+        let mut lib = Library::open(&settings::cache_file(), settings.effort.threads(), wake.clone());
+        lib.keep_fixes_in(&settings::fixes_file());
+        for f in &settings.folders {
             lib.add(f);
         }
+        let ctx = cc.egui_ctx.clone();
+        let desktop = Desktop::new(cc, Arc::new(move || ctx.request_repaint()));
+        let (tx, calls) = channel();
+        let focused = Arc::new(AtomicBool::new(true));
+        if let Some(listener) = listener {
+            let (raise, focused, ctx) = (desktop.raiser(), focused.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let Some(mut call) = listener.next() else {
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    };
+                    let in_front = focused.load(Relaxed);
+                    if !in_front || !call.paths.is_empty() {
+                        raise(call.token.take());
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                    if tx.send((call, in_front)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+        let way = quick::way(desktop.is_wayland());
         let message = lib.cache_error.clone().map(|e| (format!("Results will not be remembered: {e}"), Instant::now()));
-        Self {
+        let checking = settings.checking;
+        let settings = Settings { checking: false, ..settings };
+        let mut app = Self {
             lib,
+            aside: Page::new(Library::unsaved(1, wake)),
             player: Player::new(settings.volume),
             motion: Motion::new(settings.reduce_motion),
             saved: settings.clone(),
@@ -82,6 +156,7 @@ impl App {
             scroll_to_selected: false,
             asked: HashSet::new(),
             loop_on: false,
+            loop_open: false,
             knob_turn: 12.0,
             knob_color: CAP,
             counts: [0; Kind::ALL.len()],
@@ -95,7 +170,102 @@ impl App {
             message,
             silent_since: None,
             last_save: Instant::now(),
+            picked: BTreeSet::new(),
+            taps: Taps::default(),
+            desktop,
+            hovering: false,
+            dragging: false,
+            let_go: false,
+            sought: None,
+            calls,
+            focused,
+            called: false,
+            auditioning: false,
+            watch: None,
+            way,
+            menu_key: menu_key(),
+            choice: None,
+            held: false,
+            singles: BTreeSet::new(),
+        };
+        if app.settings.on_top {
+            app.keep_on_top(&cc.egui_ctx);
         }
+        if app.settings.quick_key && way == quick::Way::Ourselves {
+            app.watch_keys();
+        }
+        app.turn_to(checking);
+        app.take_in(extra);
+        app.focus_search(&cc.egui_ctx);
+        app
+    }
+
+    /// The sounds an action on `id` applies to, in list order.
+    pub fn targets(&self, id: u32) -> Vec<u32> {
+        if self.picked.contains(&id) { self.rows.iter().copied().filter(|r| self.picked.contains(r)).collect() } else { vec![id] }
+    }
+
+    /// Something shown in the list changed, but not which sound is selected.
+    pub fn redraw_list(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn drag_out(&mut self, id: u32, frame: &eframe::Frame) {
+        let paths: Vec<PathBuf> = self.targets(id).into_iter().filter_map(|i| Some(self.entry(i)?.path.clone())).collect();
+        match self.desktop.drag(frame, &paths) {
+            Ok(()) => {
+                self.dragging = true;
+                self.let_go = true;
+            }
+            Err(e) => self.say(format!("Could not start dragging: {e}")),
+        }
+    }
+
+    fn keep_on_top(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.settings.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+    }
+
+    fn watch_keys(&mut self) {
+        // Goes through the front door, exactly as starting Needle again would.
+        match quick::Watch::start(|| {
+            let _ = link::claim(&link::Call::default());
+        }) {
+            Ok(w) => self.watch = Some(w),
+            Err(e) => {
+                self.settings.quick_key = false;
+                self.say(format!("Could not use {}: {e}", quick::KEYS));
+            }
+        }
+    }
+
+    /// Someone started Needle again, or pressed the quick key.
+    fn answer(&mut self, call: link::Call, was_in_front: bool, ctx: &egui::Context) {
+        if call.paths.is_empty() && was_in_front {
+            self.put_away(ctx);
+            return;
+        }
+        self.called = true;
+        self.take_in(call.paths);
+        self.focus_search(ctx);
+    }
+
+    /// Out of sight and quiet, picking up where it was when called again.
+    fn put_away(&mut self, ctx: &egui::Context) {
+        if self.player.playing() {
+            self.player.toggle();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+
+    fn focus_search(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::unique("search");
+        self.auditioning = false;
+        ctx.memory_mut(|m| m.request_focus(id));
+        // Select what is there, so typing starts a new search.
+        let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        let end = egui::text::CCursor::new(self.filter.text.chars().count());
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
+        state.store(ctx, id);
     }
 
     pub fn reading(&self) -> Reading<'_> {
@@ -116,6 +286,7 @@ impl App {
     }
 
     pub fn refilter(&mut self) {
+        self.picked.clear();
         self.dirty = true;
         self.scroll_to_selected = true;
     }
@@ -130,8 +301,9 @@ impl App {
 
     pub fn play(&mut self, id: u32) {
         let Some(e) = self.entry(id) else { return };
-        let looped = e.status.ready().is_some_and(|a| a.form == Form::Loop);
+        let looped = e.status.ready().is_some_and(|a| a.form() == Form::Loop);
         let path = e.path.clone();
+        self.loop_open = e.status.ready().is_none();
         self.loop_on = looped;
         self.player.play(&path, looped);
         self.silent_since = None;
@@ -170,30 +342,31 @@ impl App {
         let Some(a) = e.status.ready() else { return };
         let r = self.reading();
         let key = r.key(a);
-        let tempo = r.tempo(e, a).map(|t| ((t.0 * 0.94).round(), (t.0 * 1.06).round()));
+        let tempo = r.tempo(a).map(|t| ((t.0 * 0.94).round(), (t.0 * 1.06).round()));
         if key.is_none() && tempo.is_none() {
             self.say("This sound has no key or tempo to match against");
             return;
         }
-        let root = self.filter.root;
-        self.filter = Filter { key, tempo, root, ..Default::default() };
+        let (root, single) = (self.filter.root, self.filter.single);
+        self.filter = Filter { key, tempo, root, single, ..Default::default() };
         self.sort = (Column::Name, false);
         self.like = None;
         self.refilter();
     }
 
     pub fn find_similar(&mut self, id: u32) {
-        let root = self.filter.root;
-        self.filter = Filter { root, ..Default::default() };
+        let (root, single) = (self.filter.root, self.filter.single);
+        self.filter = Filter { root, single, ..Default::default() };
         self.like = Some(id);
         self.sort = (Column::Likeness, false);
         self.refilter();
     }
 
     pub fn copy_file(&mut self, id: u32) {
-        let Some(path) = self.entry(id).map(|e| e.path.clone()) else { return };
-        match arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&[path])) {
-            Ok(()) => self.say("File copied. Paste it into your DAW or a folder."),
+        let paths: Vec<PathBuf> = self.targets(id).into_iter().filter_map(|i| Some(self.entry(i)?.path.clone())).collect();
+        let n = paths.len();
+        match arboard::Clipboard::new().and_then(|mut c| c.set().file_list(&paths)) {
+            Ok(()) => self.say(if n == 1 { "File copied".into() } else { format!("{n} files copied") }),
             Err(e) => self.say(format!("Could not copy the file: {e}")),
         }
     }
@@ -208,40 +381,104 @@ impl App {
         }
     }
 
-    pub fn fix_tempo(&mut self, id: u32, bpm: Option<f32>) {
-        let Some(key) = self.entry(id).map(|e| e.path.to_string_lossy().into_owned()) else { return };
-        match bpm {
-            Some(b) => self.settings.tempo_fixes.insert(key, b),
-            None => self.settings.tempo_fixes.remove(&key),
-        };
-        self.dirty = true;
+    /// Paths handed over from outside: folders are for keeping, files for a look.
+    fn take_in(&mut self, paths: Vec<PathBuf>) {
+        let (folders, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+        for (paths, checking) in [(folders, false), (files, true)] {
+            if !paths.is_empty() {
+                self.turn_to(checking);
+                self.add_paths(paths);
+            }
+        }
     }
 
-    fn add_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+    pub fn add_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut unread = 0;
+        self.ready_check();
+        let kept = !self.settings.checking;
         for p in paths {
             let p = std::path::absolute(&p).unwrap_or(p);
-            // A folder inside one that is already listed would show everything twice.
-            if let Some(outer) = self.settings.folders.iter().find(|f| p != **f && p.starts_with(f)) {
-                let text = format!("Already included in {}", outer.file_name().unwrap_or(outer.as_os_str()).to_string_lossy());
-                self.say(text);
+            let folder = p.is_dir();
+            if !folder {
+                if !needle_core::decode::is_supported(&p) || !p.is_file() {
+                    unread += 1;
+                    continue;
+                }
+                // The first of several is the one to look at.
+                self.sought.get_or_insert_with(|| p.clone());
+            }
+            // Anything inside a listed folder is there already.
+            if kept && let Some(outer) = self.settings.folders.iter().find(|f| p != **f && p.starts_with(f)) {
+                if folder {
+                    let text = format!("Already included in {}", outer.file_name().unwrap_or(outer.as_os_str()).to_string_lossy());
+                    self.say(text);
+                }
                 continue;
             }
             self.lib.add(&p);
-            if !self.settings.folders.contains(&p) {
+            if kept && !self.settings.folders.contains(&p) {
                 self.settings.folders.push(p);
             }
+        }
+        if unread > 0 {
+            self.say(if unread == 1 { "Needle can’t read that kind of file".into() } else { format!("Skipped {unread} files Needle can’t read") });
         }
         self.dirty = true;
     }
 
-    fn choose_folder(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().set_title("Choose a folder of sounds").pick_folder() {
-            self.add_paths([p]);
+    /// Show a sound that was just handed over, once it is in the list.
+    fn show_sought(&mut self) {
+        let Some(path) = &self.sought else { return };
+        let Some(id) = self.lib.find(path).map(|i| i as u32) else {
+            if !self.lib.roots.iter().flatten().any(|r| r.scanning) {
+                self.sought = None;
+            }
+            return;
+        };
+        self.sought = None;
+        self.lib.prioritise(id as usize);
+        if !self.rows.contains(&id) {
+            self.clear_filters();
+        }
+        self.dirty = true;
+        self.scroll_to_selected = true;
+        self.selected = None;
+        self.select(id, self.settings.autoplay);
+    }
+
+    /// File dialogs run beside the window, which keeps drawing and answering.
+    fn ask(&mut self, ctx: &egui::Context, dialog: impl FnOnce() -> Choice + Send + 'static) {
+        if self.choice.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        self.choice = Some(rx);
+        let ctx = ctx.clone();
+        let run = move || {
+            let _ = tx.send(dialog());
+            ctx.request_repaint();
+        };
+        // macOS only allows dialogs on the main thread, where they nest properly.
+        if cfg!(target_os = "macos") {
+            run();
+        } else {
+            std::thread::spawn(run);
         }
     }
 
-    fn remove_folder(&mut self, id: usize) {
-        if let Some(Some(r)) = self.lib.roots.get(id) {
+    fn choose_folder(&mut self, ctx: &egui::Context) {
+        self.ask(ctx, || rfd::FileDialog::new().set_title("Choose a folder of sounds").pick_folder().map_or(Choice::Nothing, Choice::Folder));
+    }
+
+    pub fn choose_files(&mut self, ctx: &egui::Context) {
+        self.ask(ctx, || {
+            let dialog = rfd::FileDialog::new().set_title("Choose sounds to check").add_filter("Sounds", needle_core::decode::EXTENSIONS);
+            dialog.pick_files().map_or(Choice::Nothing, Choice::Files)
+        });
+    }
+
+    pub fn remove_folder(&mut self, id: usize) {
+        if !self.settings.checking && let Some(Some(r)) = self.lib.roots.get(id) {
             let path = r.path.clone();
             self.settings.folders.retain(|f| *f != path);
         }
@@ -249,22 +486,28 @@ impl App {
         self.lib.remove_root(id);
         // Entry numbers shift, so anything remembered by number is dropped.
         self.selected = None;
+        self.picked.clear();
         self.like = None;
         if self.sort.0 == Column::Likeness {
             self.sort = (Column::Name, false);
         }
         self.asked.clear();
         self.filter.root = None;
+        self.filter.single = false;
         self.rows.clear();
         self.names.clear();
         self.checked_names = 0;
         self.dirty = true;
     }
 
-    fn export(&mut self) {
-        let Some(path) = rfd::FileDialog::new().set_title("Export this list").set_file_name("needle.csv").add_filter("Spreadsheet (CSV)", &["csv"]).add_filter("JSON lines", &["json", "jsonl"]).save_file() else {
-            return;
-        };
+    fn choose_export(&mut self, ctx: &egui::Context) {
+        self.ask(ctx, || {
+            let dialog = rfd::FileDialog::new().set_title("Export this list").set_file_name("needle.csv");
+            dialog.add_filter("Spreadsheet (CSV)", &["csv"]).add_filter("JSON lines", &["json", "jsonl"]).save_file().map_or(Choice::Nothing, Choice::Export)
+        });
+    }
+
+    fn export(&mut self, path: PathBuf) {
         let write = || -> std::io::Result<()> {
             let mut out = std::io::BufWriter::new(std::fs::File::create(&path)?);
             let rows = self.rows.iter().filter_map(|&i| self.entry(i)).filter_map(|e| Some((e.path.as_path(), e.status.ready()?)));
@@ -293,11 +536,12 @@ impl App {
         }
         let like = self.like.and_then(|i| self.entry(i)).and_then(|e| e.status.ready()).cloned();
         self.rows = view::arrange(&self.lib.entries, &self.names, &self.filter, self.sort, like.as_ref(), &self.reading());
+        self.singles = self.lib.entries.iter().filter(|e| e.single).map(|e| e.root).collect();
         self.counts = [0; Kind::ALL.len()];
         self.form_counts = [0; 3];
-        for a in self.lib.entries.iter().filter(|e| self.filter.root.is_none_or(|r| r == e.root)).filter_map(|e| e.status.ready()) {
-            self.form_counts[a.form as usize] += 1;
-            if self.filter.form.is_none_or(|f| f == a.form) {
+        for a in self.lib.entries.iter().filter(|e| self.filter.root.is_none_or(|r| r == e.root) && (!self.filter.single || e.single)).filter_map(|e| e.status.ready()) {
+            self.form_counts[a.form() as usize] += 1;
+            if self.filter.form.is_none_or(|f| f == a.form()) {
                 self.counts[a.kind(self.settings.trust_labels).0 as usize] += 1;
             }
         }
@@ -310,10 +554,15 @@ impl App {
         let typing = ctx.egui_wants_keyboard_input();
         let search = egui::Id::unique("search");
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            ctx.memory_mut(|m| m.request_focus(search));
+            self.focus_search(ctx);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
-            self.choose_folder();
+            if self.settings.checking { self.choose_files(ctx) } else { self.choose_folder(ctx) }
+        }
+        for (key, checking) in [(Key::Num1, false), (Key::Num2, true)] {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
+                self.turn_to(checking);
+            }
         }
         // Arrows leave the search box for the list, so results can be auditioned while typing.
         let in_search = ctx.memory(|m| m.has_focus(search));
@@ -339,11 +588,35 @@ impl App {
                 let next = at.map_or(0, |a| (a as i64).saturating_add(step).clamp(0, self.rows.len() as i64 - 1) as usize);
                 self.select(self.rows[next], self.settings.autoplay);
                 self.scroll_to_selected = true;
+                self.picked.clear();
+                self.auditioning = in_search;
             }
+        }
+        if in_search && self.auditioning && self.selected.is_some() {
+            let space = ctx.input_mut(|i| {
+                let hit = i.consume_key(Modifiers::NONE, Key::Space);
+                if hit {
+                    i.events.retain(|e| !matches!(e, Event::Text(t) if t == " "));
+                }
+                hit
+            });
+            if space {
+                self.toggle_play();
+            }
+        }
+        // Files copied in a file manager, or a path from anywhere.
+        let pasted: Vec<PathBuf> = ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Paste(t) = e { Some(desktop::paths_in(t)) } else { None }).flatten().filter(|p| p.exists()).collect());
+        if !pasted.is_empty() {
+            ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Paste(_))));
+            self.add_paths(pasted);
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ctx) {
             if self.filter.narrows() || self.like.is_some() {
                 self.clear_filters();
+            } else if !self.picked.is_empty() {
+                self.picked.clear();
+            } else if std::mem::take(&mut self.called) {
+                self.put_away(ctx);
             }
             ctx.memory_mut(|m| m.surrender_focus(search));
         }
@@ -351,6 +624,9 @@ impl App {
             // Consumed so a focused button is not pressed as well.
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
                 self.toggle_play();
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+                self.picked = self.rows.iter().copied().collect();
             }
             if ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
                 && let Some(id) = self.selected
@@ -373,7 +649,8 @@ impl App {
         let ui = &mut ui;
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        let width = (rect.width() * 0.36).clamp(240.0, 460.0);
+        let small = rect.width() < 560.0;
+        let width = if small { rect.width() - 96.0 } else { (rect.width() * 0.36).clamp(240.0, 460.0) };
         let (field, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
         self.surface.well(ui.painter(), field, 5);
         icons::search(ui.painter(), pos2(field.left() + 18.0, field.center().y), QUIET);
@@ -383,12 +660,13 @@ impl App {
             .frame(egui::Frame::NONE)
             .font(body(14.0))
             .align(Align2::LEFT_CENTER)
-            .hint_text(RichText::new("Search names, or try “Am”, “128”, “kick”").color(FAINT));
+            .hint_text(RichText::new(if width < 300.0 { "Name, “Am”, “128”" } else { "Search names, or try “Am”, “128”, “kick”" }).color(FAINT));
         let typed = ui.new_child(UiBuilder::new().max_rect(inner)).put(inner, edit);
         if typed.has_focus() {
             ui.painter().rect_stroke(field, 5, Stroke::new(1.5, LAMP.gamma_multiply(0.8)), StrokeKind::Inside);
         }
         if typed.changed() {
+            self.auditioning = false;
             self.refilter();
         }
         if !self.filter.text.is_empty() {
@@ -401,6 +679,26 @@ impl App {
             }
         }
 
+        if !small {
+            self.filter_buttons(ui);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
+            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_menu(ui));
+            let compact = ui.ctx().content_rect().width() < settings::WIDE;
+            let name = if compact { "Full window" } else { "Small window" };
+            if widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), name, false, LAMP, if compact { icons::grow } else { icons::shrink }).clicked() {
+                self.settings.compact = !compact;
+                let size = if compact { self.settings.window } else { self.settings.small };
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+            }
+            if !small && widgets::lamp_button(ui, &mut self.motion, vec2(66.0, 32.0), "Export", false, LAMP).on_hover_text("Save the listed sounds as CSV or JSON").clicked() {
+                self.choose_export(ui.ctx());
+            }
+        });
+    }
+
+    fn filter_buttons(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         let notation = self.settings.notation;
         let label = match self.filter.key {
@@ -412,7 +710,7 @@ impl App {
         let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(64.0), 32.0), &label, self.filter.key.is_some(), LAMP);
         egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, self.filter.key, self.filter.neighbours, notation) {
+            if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, self.filter.key, self.filter.neighbours, true, notation) {
                 self.filter.key = (self.filter.key != Some(k)).then_some(k);
                 self.dirty = true;
             }
@@ -435,19 +733,11 @@ impl App {
                 self.clear_filters();
             }
         }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
-            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_menu(ui));
-            if widgets::lamp_button(ui, &mut self.motion, vec2(66.0, 32.0), "Export", false, LAMP).on_hover_text("Save the listed sounds as CSV or JSON").clicked() {
-                self.export();
-            }
-        });
     }
 
     fn tempo_menu(&mut self, ui: &mut Ui) {
         ui.set_width(236.0);
-        let heard = self.current().and_then(|(e, a)| self.reading().tempo(e, a?)).map(|t| t.0);
+        let heard = self.current().and_then(|(_, a)| self.reading().tempo(a?)).map(|t| t.0);
         let (mut lo, mut hi) = self.filter.tempo.unwrap_or((heard.unwrap_or(120.0).round(), heard.unwrap_or(120.0).round()));
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -498,7 +788,8 @@ impl App {
             for e in Effort::ALL {
                 if widgets::lamp_button(ui, &mut self.motion, vec2(92.0, 28.0), e.label(), self.settings.effort == e, LAMP).clicked() {
                     self.settings.effort = e;
-                    self.lib.set_threads(e.threads());
+                    let library = if self.settings.checking { &mut self.aside.lib } else { &mut self.lib };
+                    library.set_threads(e.threads());
                 }
             }
         });
@@ -513,20 +804,86 @@ impl App {
         if ui.checkbox(&mut self.settings.reduce_motion, "Reduce motion").changed() {
             self.motion.reduced = self.settings.reduce_motion;
         }
+        if !self.desktop.is_wayland() && ui.checkbox(&mut self.settings.on_top, "Keep above other windows").changed() {
+            self.keep_on_top(ui.ctx());
+        }
+        self.quick_key_setting(ui);
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.label(RichText::new(format!("Needle {}. Sounds stay on this computer and are never modified.", env!("CARGO_PKG_VERSION"))).color(QUIET).size(12.0));
+            let n = self.library().fix_count();
+            let fixes = match n {
+                0 => String::new(),
+                1 => " and 1 correction".into(),
+                n => format!(" and {} corrections", grouped(n)),
+            };
+            ui.label(RichText::new(format!("Results{fixes} are kept on this computer. Your sounds are never modified.")).color(QUIET).size(12.0));
         });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Show corrections", false, LAMP).on_hover_text("Open the folder holding corrections.json, to back it up or share it").clicked() {
+                let file = settings::fixes_file();
+                let dir = file.parent().unwrap_or(&file).to_path_buf();
+                if std::fs::create_dir_all(&dir).is_err() || opener::open(&dir).is_err() {
+                    self.say(format!("Could not open {}", dir.display()));
+                }
+            }
+            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Listen again", false, LAMP).on_hover_text("Analyse every listed sound from scratch. Corrections stay.").clicked() {
+                let ids: Vec<usize> = self.rows.iter().map(|i| *i as usize).collect();
+                self.lib.redo(&ids);
+                self.asked.clear();
+                self.dirty = true;
+            }
+        });
+        ui.label(RichText::new(concat!("Needle ", env!("CARGO_PKG_VERSION"))).color(FAINT).size(12.0));
+    }
+
+    fn quick_key_setting(&mut self, ui: &mut Ui) {
+        let text = format!("Call up with {}", quick::KEYS);
+        match self.way {
+            quick::Way::Ourselves => {
+                let mut on = self.watch.is_some();
+                if ui.checkbox(&mut on, text).on_hover_text("From any program, while Needle is running. Press it again to put Needle away.").changed() {
+                    self.settings.quick_key = on;
+                    self.watch = None;
+                    if on {
+                        self.watch_keys();
+                    }
+                }
+            }
+            quick::Way::Kde => {
+                let mut on = self.menu_key;
+                if ui.checkbox(&mut on, text).on_hover_text("From any program, even when Needle is closed. Adds Needle to your app menu. Change the key in System Settings, under Shortcuts.").changed() {
+                    match write_menu(on) {
+                        Ok(()) => {
+                            self.menu_key = on;
+                            self.say(if on { format!("{} now calls up Needle", quick::KEYS) } else { "Quick key removed".into() });
+                        }
+                        Err(e) => self.say(format!("Could not set the quick key: {e}")),
+                    }
+                }
+            }
+            quick::Way::ByHand => {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.label(RichText::new("For a quick key, bind the command “needle” in your desktop’s keyboard settings. Running it again calls up this window.").color(QUIET).size(12.0));
+                });
+            }
+        }
     }
 
     fn side(&mut self, ui: &mut Ui, rect: Rect) {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
         let ui = &mut ui;
         egui::ScrollArea::vertical().id_salt("side").auto_shrink(false).show(ui, |ui| {
+            self.tabs(ui, SIDE - 12.0);
+            ui.add_space(8.0);
             ui.spacing_mut().item_spacing.y = 2.0;
             let mut remove = None;
+            let singles = self.singles.clone();
             for (id, root) in self.lib.roots.clone().into_iter().enumerate() {
                 let Some(root) = root else { continue };
+                if singles.contains(&id) {
+                    continue;
+                }
                 let name = root.path.file_name().map_or_else(|| root.path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
                 let on = self.filter.root == Some(id);
                 let count = if root.missing { "offline".into() } else { grouped(root.files) };
@@ -546,15 +903,32 @@ impl App {
                     remove = Some(id);
                 } else if r.clicked() {
                     self.filter.root = (!on).then_some(id);
+                    self.filter.single = false;
                     self.refilter();
                 }
             }
             if let Some(id) = remove {
                 self.remove_folder(id);
             }
+            if !singles.is_empty() && !self.settings.checking {
+                let on = self.filter.single;
+                let (r, x) = self.side_row(ui, ("singles", 0), "Single files", &grouped(singles.len()), on, true, true);
+                if x {
+                    for id in singles {
+                        self.remove_folder(id);
+                    }
+                } else if r.on_hover_text("Files added on their own").clicked() {
+                    self.filter.single = !on;
+                    self.filter.root = None;
+                    self.refilter();
+                }
+            }
             ui.add_space(4.0);
-            if widgets::lamp_button(ui, &mut self.motion, vec2(SIDE - 12.0, 28.0), "Add folder", false, LAMP).clicked() {
-                self.choose_folder();
+            if self.settings.checking {
+                self.check_actions(ui, SIDE - 12.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+            } else if widgets::lamp_button(ui, &mut self.motion, vec2(SIDE - 12.0, 28.0), "Add folder", false, LAMP).clicked() {
+                self.choose_folder(ui.ctx());
             }
             ui.add_space(14.0);
 
@@ -640,11 +1014,14 @@ impl App {
             m.clone()
         } else if total == 0 {
             String::new()
+        } else if self.picked.len() > 1 {
+            format!("{} sounds picked", grouped(self.picked.len()))
         } else if self.rows.len() == total {
-            format!("{} sounds", grouped(total))
+            if total == 1 { "1 sound".into() } else { format!("{} sounds", grouped(total)) }
         } else {
             format!("{} of {} sounds", grouped(self.rows.len()), grouped(total))
         };
+        let text = if self.settings.checking && self.message.is_none() && total > 0 { format!("{text}, not saved") } else { text };
         ui.label(RichText::new(text).color(if self.message.is_some() { LAMP } else { QUIET }).size(12.5));
         let show = self.motion.to("progress", (done < total) as u8 as f32, SMOOTH).clamp(0.0, 1.0);
         if show > 0.02 {
@@ -660,7 +1037,7 @@ impl App {
                     self.paused = !self.paused;
                     self.lib.set_paused(self.paused);
                 }
-                let (bar, _) = ui.allocate_exact_size(vec2(180.0, 7.0), Sense::hover());
+                let (bar, _) = ui.allocate_exact_size(vec2(if rect.width() < 600.0 { 70.0 } else { 180.0 }, 7.0), Sense::hover());
                 self.surface.well(ui.painter(), bar, 3);
                 let part = self.motion.to("progress bar", done as f32 / total.max(1) as f32, SMOOTH).clamp(0.0, 1.0);
                 let fill = Rect::from_min_size(bar.min + vec2(1.5, 1.5), vec2((bar.width() - 3.0) * part, 4.0));
@@ -675,7 +1052,9 @@ impl App {
         let p = ui.painter();
         let c = rect.center();
         let scanning = self.lib.roots.iter().flatten().any(|r| r.scanning);
-        let (title, hint) = if self.lib.roots.iter().flatten().next().is_none() {
+        let (title, hint) = if self.settings.checking && self.lib.entries.is_empty() && !scanning {
+            ("Drop sounds here to check them", "Key, tempo and character, right away. Nothing is added to your library or saved.")
+        } else if self.lib.roots.iter().flatten().next().is_none() {
             ("Drop your samples here", "Folders, loops, one-shots or whole songs. Needle finds key, tempo and type on its own.")
         } else if self.lib.entries.is_empty() && scanning {
             ("Looking for sounds", "")
@@ -695,8 +1074,9 @@ impl App {
         let size = vec2(132.0, 34.0);
         let mut ui = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(c + vec2(0.0, 24.0 + drop), size)));
         if self.lib.entries.is_empty() && !scanning {
-            if widgets::lamp_button(&mut ui, &mut self.motion, size, "Choose folder", true, LAMP).clicked() {
-                self.choose_folder();
+            let checking = self.settings.checking;
+            if widgets::lamp_button(&mut ui, &mut self.motion, size, if checking { "Choose files" } else { "Choose folder" }, true, LAMP).clicked() {
+                if checking { self.choose_files(ui.ctx()) } else { self.choose_folder(ui.ctx()) }
             }
         } else if self.filter.narrows() && widgets::lamp_button(&mut ui, &mut self.motion, size, "Show all", false, LAMP).clicked() {
             self.clear_filters();
@@ -712,6 +1092,7 @@ impl eframe::App for App {
         if self.lib.poll() {
             self.results_changed = true;
         }
+        self.aside.lib.poll();
         if self.results_changed {
             ctx.request_repaint_after(Duration::from_millis(260));
         }
@@ -723,6 +1104,16 @@ impl eframe::App for App {
                 install_fonts(ctx, true);
             }
             self.checked_names = self.lib.entries.len();
+        }
+        if self.loop_open
+            && let Some((e, Some(a))) = self.current()
+        {
+            let looped = a.form() == Form::Loop && self.player.path.as_ref() == Some(&e.path);
+            self.loop_open = false;
+            if looped {
+                self.loop_on = true;
+                self.player.set_looped(true);
+            }
         }
         self.player.tick();
         if let Some(e) = self.player.error.take() {
@@ -739,11 +1130,46 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
+        self.focused.store(ctx.input(|i| i.viewport().focused.unwrap_or(false)), Relaxed);
+        while let Ok((call, was_in_front)) = self.calls.try_recv() {
+            self.answer(call, was_in_front, ctx);
+        }
+        while let Some(news) = self.desktop.news() {
+            match news {
+                News::Hover(on) => self.hovering = on,
+                News::Dropped(paths) => self.add_paths(paths),
+                News::DragEnded => self.dragging = false,
+            }
+        }
+        if let Some(choice) = self.choice.as_ref().and_then(|c| c.try_recv().ok()) {
+            self.choice = None;
+            match choice {
+                Choice::Folder(p) => {
+                    self.turn_to(false);
+                    self.add_paths([p]);
+                }
+                Choice::Files(p) => {
+                    self.turn_to(true);
+                    self.add_paths(p);
+                }
+                Choice::Export(p) => self.export(p),
+                Choice::Nothing => {}
+            }
+        }
+        // A preview that is still loading has the disk to itself.
+        // So do files being checked, as someone is waiting for them.
+        let hold = self.player.loading() || (self.settings.checking && self.lib.busy());
+        if hold != self.held {
+            self.held = hold;
+            let library = if self.settings.checking { &self.aside.lib } else { &self.lib };
+            library.hold(hold);
+        }
         self.keys(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() {
             self.add_paths(dropped);
         }
+        self.show_sought();
         self.rearrange();
 
         let full = ui.max_rect();
@@ -752,28 +1178,41 @@ impl eframe::App for App {
         let top = Rect::from_min_size(area.min, vec2(area.width(), TOP));
         let foot = Rect::from_min_max(pos2(area.left(), area.bottom() - FOOT), area.max);
         let mid = Rect::from_min_max(pos2(area.left(), top.bottom()), pos2(area.right(), foot.top()));
-        let side = Rect::from_min_size(mid.min, vec2(SIDE, mid.height()));
-        let strip = Rect::from_min_max(pos2(mid.right() - STRIP, full.top() + GAP), mid.max);
-        let list = Rect::from_min_max(pos2(side.right() + 4.0, mid.top()), pos2(strip.left() - GAP, mid.bottom()));
-
-        self.top_bar(ui, Rect::from_min_max(top.min, pos2(list.right(), top.bottom())));
-        self.side(ui, side);
+        let wide = full.width() >= settings::WIDE;
+        let list = if wide {
+            let side = Rect::from_min_size(mid.min, vec2(SIDE, mid.height()));
+            let strip = Rect::from_min_max(pos2(mid.right() - STRIP, full.top() + GAP), mid.max);
+            let list = Rect::from_min_max(pos2(side.right() + 4.0, mid.top()), pos2(strip.left() - GAP, mid.bottom()));
+            self.top_bar(ui, Rect::from_min_max(top.min, pos2(list.right(), top.bottom())));
+            self.side(ui, side);
+            self.strip(ui, strip, frame);
+            list
+        } else {
+            let bar = Rect::from_min_max(pos2(mid.left(), mid.bottom() - BAR), mid.max);
+            self.top_bar(ui, top);
+            self.small_strip(ui, bar, frame);
+            let mut tabs = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(mid.min, vec2(mid.width(), 30.0))));
+            self.tabs(&mut tabs, mid.width());
+            Rect::from_min_max(mid.min + vec2(0.0, 38.0), pos2(mid.right(), bar.top() - 8.0))
+        };
         self.surface.well(ui.painter(), list, 6);
         if self.rows.is_empty() {
             self.empty(ui, list);
         } else {
             self.list(ui, list.shrink(1.0), frame);
         }
-        self.strip(ui, strip);
         self.foot(ui, foot);
 
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if self.dragging {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        let hovering = self.hovering || ctx.input(|i| !i.raw.hovered_files.is_empty());
         let t = self.motion.to("drop", hovering as u8 as f32, QUICK).clamp(0.0, 1.0);
         if t > 0.01 {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
             p.rect_filled(list, 6, WELL.gamma_multiply(0.88 * t));
             p.rect_stroke(list, 6, Stroke::new(2.5, LAMP.gamma_multiply(t)), StrokeKind::Inside);
-            p.text(list.center(), Align2::CENTER_CENTER, "Drop to add", body(22.0), LEGEND.gamma_multiply(t));
+            p.text(list.center(), Align2::CENTER_CENTER, if self.settings.checking { "Drop to check" } else { "Drop to add" }, body(22.0), LEGEND.gamma_multiply(t));
         }
 
         if self.motion.moving() {
@@ -791,7 +1230,9 @@ impl eframe::App for App {
         if let Some(r) = ctx.input(|i| i.viewport().inner_rect)
             && !ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false))
         {
-            self.settings.window = [r.width().round(), r.height().round()];
+            let size = [r.width().round(), r.height().round()];
+            self.settings.compact = r.width() < settings::WIDE;
+            *(if self.settings.compact { &mut self.settings.small } else { &mut self.settings.window }) = size;
         }
     }
 
@@ -799,9 +1240,31 @@ impl eframe::App for App {
         PLATE.to_normalized_gamma_f32()
     }
 
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if std::mem::take(&mut self.let_go) {
+            let pos = pos2(-1.0, -1.0);
+            input.events.push(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            input.events.push(Event::PointerGone);
+        }
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.desktop.close();
         let _ = self.settings.save(&settings::config_file());
     }
+}
+
+#[cfg(target_os = "linux")]
+use desktop::quick::menu::{has_shortcut as menu_key, write as write_menu};
+
+#[cfg(not(target_os = "linux"))]
+fn menu_key() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn write_menu(_: bool) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub fn grouped(n: usize) -> String {

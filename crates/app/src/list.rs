@@ -22,10 +22,16 @@ struct Columns {
     tempo: Rect,
     length: Option<Rect>,
     loudness: Option<Rect>,
+    /// The key written the other way: 4A beside Fm.
+    other_key: Option<Rect>,
+    /// Energy, dance and mood.
+    traits: Option<[Rect; 3]>,
 }
 
+const TRAITS: [(&str, Column); 3] = [("Energy", Column::Energy), ("Dance", Column::Dance), ("Mood", Column::Mood)];
+
 impl Columns {
-    fn new(row: Rect) -> Self {
+    fn new(row: Rect, checking: bool) -> Self {
         let mut right = row.right() - 14.0;
         let mut take = |w: f32| {
             let r = Rect::from_min_max(pos2(right - w, row.top()), pos2(right, row.bottom()));
@@ -33,14 +39,19 @@ impl Columns {
             r
         };
         let w = row.width();
-        let loudness = (w > 690.0).then(|| take(62.0));
-        let length = (w > 560.0).then(|| take(62.0));
+        let loudness = (w > 690.0 && !checking).then(|| take(62.0));
+        let length = (w > 560.0 && !checking).then(|| take(62.0));
+        let traits = (w > 560.0 && checking).then(|| {
+            let [c, b, a] = [58.0; 3].map(&mut take);
+            [a, b, c]
+        });
         let tempo = take(58.0);
+        let other_key = (w > 460.0 && checking).then(|| take(52.0));
         let key = take(78.0);
-        let kind = (w > 460.0).then(|| take(92.0));
+        let kind = (w > if checking { 760.0 } else { 460.0 }).then(|| take(92.0));
         let wave = Rect::from_min_size(pos2(row.left() + 34.0, row.top()), vec2(if w > 620.0 { 84.0 } else { 0.0 }, row.height()));
         let name = Rect::from_min_max(pos2(wave.right() + if w > 620.0 { 12.0 } else { 0.0 }, row.top()), pos2(right - 10.0, row.bottom()));
-        Self { wave, name, kind, key, tempo, length, loudness }
+        Self { wave, name, kind, key, tempo, length, loudness, other_key, traits }
     }
 }
 
@@ -88,7 +99,7 @@ impl App {
     }
 
     fn list_head(&mut self, ui: &mut Ui, rect: Rect) {
-        let c = Columns::new(rect);
+        let c = Columns::new(rect, self.settings.checking);
         let head = |app: &mut App, r: Rect, name: &str, column: Column, right: bool| {
             let hit = ui.interact(r, egui::Id::unique(("head", name)), Sense::click());
             hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {name}")));
@@ -129,6 +140,12 @@ impl App {
         if let Some(r) = c.loudness {
             head(self, r, "LUFS", Column::Loudness, true);
         }
+        if let Some(r) = c.other_key {
+            head(self, r, "Alt key", Column::Key, false);
+        }
+        for (r, (name, column)) in c.traits.into_iter().flatten().zip(TRAITS) {
+            head(self, r, name, column, true);
+        }
         ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, dark(110)));
     }
 
@@ -139,12 +156,15 @@ impl App {
         let r = ui.interact(rect, egui::Id::unique(("row", id)), Sense::click_and_drag());
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.selected == Some(id), &name));
         let hover = self.motion.to(("row hover", id), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);
-        let c = Columns::new(rect);
+        let c = Columns::new(rect, self.settings.checking);
         let is_playing = self.player.playing() && self.player.path.as_ref() == Some(&path);
         let is_loaded = self.player.path.as_ref() == Some(&path);
         let p = ui.painter();
         if hover > 0.01 && self.selected != Some(id) {
             p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, light((hover * 13.0) as u8));
+        }
+        if self.picked.contains(&id) && self.selected != Some(id) {
+            p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, mix(WELL, LAMP, 0.11));
         }
         let mid = rect.center().y;
         let play_at = pos2(rect.left() + 20.0, mid);
@@ -193,7 +213,7 @@ impl App {
                 let reading = self.reading();
                 if let Some(k) = c.kind {
                     let (kind, sure) = a.kind(self.settings.trust_labels);
-                    let text = if matches!(kind, Kind::Drums | Kind::Mix) || a.form != Form::Loop { kind.label().to_string() } else { format!("{} loop", kind.label()) };
+                    let text = if matches!(kind, Kind::Drums | Kind::Mix) || a.form() != Form::Loop { kind.label().to_string() } else { format!("{} loop", kind.label()) };
                     p.with_clip_rect(k.intersect(ui.clip_rect())).text(pos2(k.left(), mid), Align2::LEFT_CENTER, text, legend(13.0), fade(if sure { QUIET } else { FAINT }));
                 }
                 if let Some(text) = reading.key_text(a) {
@@ -208,8 +228,14 @@ impl App {
                     }
                     p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, text, legend(14.5), fade(LEGEND));
                 }
-                if let Some((bpm, _)) = reading.tempo(self.entry(id).expect("row exists"), a) {
+                if let Some((bpm, _)) = reading.tempo(a) {
                     p.text(pos2(c.tempo.right(), mid), Align2::RIGHT_CENTER, show_bpm(bpm), legend(14.5), fade(LEGEND));
+                }
+                if let (Some(r), Some(k)) = (c.other_key, reading.key(a)) {
+                    p.text(pos2(r.left(), mid), Align2::LEFT_CENTER, k.show(self.settings.notation.other()), legend(13.5), fade(QUIET));
+                }
+                for (r, v) in c.traits.into_iter().flatten().zip([a.character.energy, a.character.dance, a.character.mood]) {
+                    p.text(pos2(r.right(), mid), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), legend(13.5), fade(LEGEND));
                 }
                 if let Some(l) = c.length {
                     p.text(pos2(l.right(), mid), Align2::RIGHT_CENTER, clock(a.seconds), legend(13.0), fade(QUIET));
@@ -222,22 +248,41 @@ impl App {
 
         if r.clicked() {
             let on_button = r.interact_pointer_pos().is_some_and(|q| q.x < rect.left() + 34.0);
-            if on_button {
+            // As they were at the click, since they may be let go before we draw.
+            let keys = ui.input(|i| {
+                let at_click = i.events.iter().rev().find_map(|e| if let egui::Event::PointerButton { pressed: false, modifiers, .. } = e { Some(*modifiers) } else { None });
+                at_click.unwrap_or(i.modifiers)
+            });
+            if keys.shift {
+                let from = self.selected.and_then(|s| self.rows.iter().position(|r| *r == s)).unwrap_or(i);
+                self.picked = self.rows[from.min(i)..=from.max(i)].iter().copied().collect();
+            } else if keys.command {
+                if self.picked.is_empty() {
+                    self.picked.extend(self.selected);
+                }
+                if !self.picked.remove(&id) {
+                    self.picked.insert(id);
+                }
+            } else if on_button {
+                self.picked.clear();
                 self.selected = Some(id);
                 self.toggle_play();
             } else {
+                self.picked.clear();
                 self.select(id, self.settings.autoplay);
             }
         }
         if r.double_clicked() {
             self.play(id);
         }
-        if r.drag_started() {
+        // Only once the pointer really moves, so a click never turns into a drag.
+        if r.drag_started_by(egui::PointerButton::Primary) {
             self.drag_out(id, frame);
         }
         r.context_menu(|ui| {
             ui.set_min_width(190.0);
-            if self.selected != Some(id) {
+            if self.selected != Some(id) && !self.picked.contains(&id) {
+                self.picked.clear();
                 self.selected = Some(id);
             }
             let ready = status.ready().is_some();
@@ -255,8 +300,17 @@ impl App {
                 self.find_similar(id);
             }
             ui.separator();
+            if self.settings.checking && item(ui, "Add to library", true) {
+                let ids = self.targets(id);
+                self.keep(&ids);
+            }
             if item(ui, "Copy file", true) {
                 self.copy_file(id);
+            }
+            if item(ui, "Listen again", true) {
+                let ids: Vec<usize> = self.targets(id).into_iter().map(|i| i as usize).collect();
+                self.lib.redo(&ids);
+                self.redraw_list();
             }
             if item(ui, "Copy path", true) {
                 ui.ctx().copy_text(path.display().to_string());
@@ -264,24 +318,11 @@ impl App {
             if item(ui, reveal_label(), true) {
                 self.reveal(id);
             }
+            // Last, as it empties the list this menu belongs to.
+            if self.settings.checking && item(ui, "Clear Check", true) {
+                self.clear_check();
+            }
         });
-    }
-
-    #[cfg(any(windows, target_os = "macos"))]
-    fn drag_out(&mut self, id: u32, frame: &eframe::Frame) {
-        self.selected = Some(id);
-        let Some(path) = self.entry(id).map(|e| e.path.clone()) else { return };
-        let image = drag::Image::Raw(include_bytes!("../assets/drag.png").to_vec());
-        if let Err(e) = drag::start_drag(frame, drag::DragItem::Files(vec![path]), image, |_, _| {}, drag::Options::default()) {
-            self.say(format!("Could not start dragging: {e}"));
-        }
-    }
-
-    /// Linux windowing offers no portable way to start a file drag; copying works everywhere.
-    #[cfg(not(any(windows, target_os = "macos")))]
-    fn drag_out(&mut self, id: u32, _: &eframe::Frame) {
-        self.selected = Some(id);
-        self.copy_file(id);
     }
 }
 

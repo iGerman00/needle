@@ -4,6 +4,7 @@
 //! Audio files are only ever opened for reading.
 
 pub mod export;
+mod fixes;
 mod store;
 mod workers;
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
-use needle_core::{Analysis, decode};
+use needle_core::{Analysis, Fix, decode};
 
 pub use store::{Record, Store};
 use workers::{Job, Pool};
@@ -41,6 +42,8 @@ pub struct Entry {
     /// Lowercase name and nearest folders, for searching.
     pub haystack: String,
     pub root: usize,
+    /// Added by itself rather than found in a folder.
+    pub single: bool,
     pub size: u64,
     pub modified: u64,
     pub status: Status,
@@ -76,6 +79,7 @@ pub struct Library {
     cache: Option<HashMap<Vec<u8>, Record>>,
     waiting_roots: Vec<usize>,
     store: Option<store::Writer>,
+    fixes: fixes::Fixes,
     pool: Pool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -92,15 +96,19 @@ fn cache_key(path: &Path) -> Vec<u8> {
 impl Library {
     /// `wake` is called from background threads whenever [`Self::poll`] has news.
     pub fn open(cache_file: &Path, threads: usize, wake: Wake) -> Self {
+        match Store::open(cache_file) {
+            Ok(s) => Self::new(Some(s), None, threads, wake),
+            Err(e) => Self::new(None, Some(e), threads, wake),
+        }
+    }
+
+    /// A library that writes nothing down: gone when dropped.
+    pub fn unsaved(threads: usize, wake: Wake) -> Self {
+        Self::new(None, None, threads, wake)
+    }
+
+    fn new(store: Option<Store>, cache_error: Option<String>, threads: usize, wake: Wake) -> Self {
         let (tx, rx) = channel();
-        let mut cache_error = None;
-        let store = match Store::open(cache_file) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                cache_error = Some(e);
-                None
-            }
-        };
         let mut lib = Self {
             entries: Vec::new(),
             roots: Vec::new(),
@@ -108,6 +116,7 @@ impl Library {
             cache: store.is_none().then(HashMap::new),
             waiting_roots: Vec::new(),
             store: None,
+            fixes: fixes::Fixes::default(),
             pool: Pool::new(threads, tx.clone(), wake.clone()),
             tx: tx.clone(),
             rx,
@@ -124,6 +133,77 @@ impl Library {
             });
         }
         lib
+    }
+
+    /// Read corrections from `file` and keep new ones there. Call before adding folders.
+    pub fn keep_fixes_in(&mut self, file: &Path) {
+        self.fixes = fixes::Fixes::open(file);
+    }
+
+    /// Go by the corrections in `other`, without adding to them.
+    pub fn borrow_fixes(&mut self, other: &Self) {
+        self.fixes = other.fixes.unsaved();
+    }
+
+    /// Take over what `other` knows about these sounds, so that adding them here
+    /// needs no second analysis. The caller still adds the files or folders.
+    pub fn learn(&mut self, other: &Self, ids: &[usize]) -> std::io::Result<()> {
+        for e in ids.iter().filter_map(|&i| other.entries.get(i)) {
+            let Status::Ready(a) = &e.status else { continue };
+            if a.fix != self.fixes.get(&e.path, e.size) {
+                self.fixes.set(&e.path, e.size, a.fix);
+            }
+            if let Some(&i) = self.index.get(&e.path) {
+                if let Status::Ready(mine) = &mut self.entries[i].status {
+                    Arc::make_mut(mine).fix = a.fix;
+                }
+                continue;
+            }
+            let record = Record { version: ENGINE_VERSION, size: e.size, modified: e.modified, result: Ok((**a).clone()) };
+            if let Some(w) = &self.store {
+                w.put(cache_key(&e.path), record.clone());
+            }
+            if let Some(c) = &mut self.cache {
+                c.insert(cache_key(&e.path), record);
+            }
+        }
+        self.fixes.save()
+    }
+
+    pub fn fix_count(&self) -> usize {
+        self.fixes.len()
+    }
+
+    pub fn find(&self, path: &Path) -> Option<usize> {
+        self.index.get(path).copied()
+    }
+
+    /// Correct these sounds by hand. `change` turns each one's corrections into new ones.
+    pub fn fix(&mut self, ids: &[usize], change: impl Fn(&Analysis) -> Fix) -> std::io::Result<()> {
+        for &id in ids {
+            let Some(e) = self.entries.get_mut(id) else { continue };
+            let Status::Ready(a) = &mut e.status else { continue };
+            let a = Arc::make_mut(a);
+            a.fix = change(a);
+            self.fixes.set(&e.path, e.size, a.fix);
+        }
+        self.fixes.save()
+    }
+
+    /// Analyse these again, first in line. Corrections stay.
+    pub fn redo(&mut self, ids: &[usize]) {
+        let mut jobs = Vec::new();
+        for &id in ids {
+            let Some(e) = self.entries.get_mut(id) else { continue };
+            if matches!(e.status, Status::Waiting) {
+                continue;
+            }
+            e.status = Status::Waiting;
+            self.done -= 1;
+            jobs.push(Job::new(id, e));
+        }
+        self.pool.push(jobs);
+        ids.iter().rev().for_each(|&id| self.pool.prioritise(id));
     }
 
     /// Add a folder or a single file. Adding it again rescans it.
@@ -177,6 +257,11 @@ impl Library {
         self.pool.set_paused(paused);
     }
 
+    /// Start no new analysis while `held`, so a preview gets the disk to itself.
+    pub fn hold(&self, held: bool) {
+        self.pool.hold(held);
+    }
+
     pub fn set_threads(&mut self, n: usize) {
         self.pool.set_threads(n);
     }
@@ -224,7 +309,10 @@ impl Library {
                         w.put(cache_key(&e.path), Record { version: ENGINE_VERSION, size, modified, result: result.clone().map(|a| *a) });
                     }
                     e.status = match result {
-                        Ok(a) => Status::Ready(Arc::new(*a)),
+                        Ok(mut a) => {
+                            a.fix = self.fixes.get(&e.path, e.size);
+                            Status::Ready(Arc::new(*a))
+                        }
                         Err(e) => Status::Failed(e.into()),
                     };
                     self.done += 1;
@@ -242,7 +330,10 @@ impl Library {
             let cached = self.cache.as_mut().and_then(|c| c.remove(&cache_key(&f.path)));
             let status = match cached {
                 Some(c) if c.version == ENGINE_VERSION && c.size == f.size && c.modified == f.modified => match c.result {
-                    Ok(a) => Status::Ready(Arc::new(a)),
+                    Ok(mut a) => {
+                        a.fix = self.fixes.get(&f.path, f.size);
+                        Status::Ready(Arc::new(a))
+                    }
                     Err(e) => Status::Failed(e.into()),
                 },
                 _ => Status::Waiting,
@@ -265,7 +356,8 @@ impl Library {
                     let from = base.parent().unwrap_or(&base);
                     let haystack = f.path.strip_prefix(from).unwrap_or(&f.path).to_string_lossy().to_lowercase();
                     self.index.insert(f.path.clone(), self.entries.len());
-                    self.entries.push(Entry { path: f.path, name, haystack, root, size: f.size, modified: f.modified, status });
+                    let single = f.path == base;
+                    self.entries.push(Entry { path: f.path, name, haystack, root, single, size: f.size, modified: f.modified, status });
                     if let Some(Some(r)) = self.roots.get_mut(root) {
                         r.files += 1;
                     }

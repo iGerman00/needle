@@ -39,6 +39,14 @@ impl Notation {
             Self::OpenKey => "Open Key",
         }
     }
+
+    /// The one worth showing beside this: a code beside a name, a name beside a code.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Sharps | Self::Flats => Self::Camelot,
+            Self::Camelot | Self::OpenKey => Self::Sharps,
+        }
+    }
 }
 
 impl Key {

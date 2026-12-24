@@ -28,7 +28,7 @@ pub use key::{Key, Mode, Notation};
 pub use meter::Levels;
 pub use names::NameHint;
 pub use timbre::Character;
-pub use verdict::{Analysis, Detected, Form, Kind, PRINT, Source, THUMB};
+pub use verdict::{Analysis, Detected, Fix, Form, Kind, PRINT, Source, THUMB};
 
 /// Longest stretch of one file that is analysed.
 pub const MAX_SECONDS: f64 = 15.0 * 60.0;

@@ -75,6 +75,31 @@ pub enum Source {
     Name,
     /// Metadata inside the file states it.
     Tag,
+    /// Corrected by hand.
+    You,
+}
+
+/// Corrections made by hand. They win over everything else.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fix {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
+    /// Root note, for one-shots.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<Form>,
+}
+
+impl Fix {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,7 +107,7 @@ pub struct Analysis {
     pub seconds: f32,
     pub sample_rate: u32,
     pub channels: u16,
-    pub form: Form,
+    pub heard_form: Form,
     /// The `heard_` fields come from the audio, never from names or tags.
     pub heard_kind: Detected<Kind>,
     pub heard_bpm: Option<Detected<f32>>,
@@ -105,6 +130,9 @@ pub struct Analysis {
     pub thumb: Vec<u8>,
     #[serde(with = "serde_bytes_vec")]
     pub print: Vec<u8>,
+    /// Kept apart from results, so a new analysis never loses it.
+    #[serde(skip)]
+    pub fix: Fix,
 }
 
 mod serde_bytes_vec {
@@ -141,18 +169,28 @@ const SHOW_KEY: f32 = 0.25;
 const SHOW_NOTE: f32 = 0.45;
 
 impl Analysis {
+    pub fn form(&self) -> Form {
+        self.fix.form.unwrap_or(self.heard_form)
+    }
+
     /// Type to show, and whether it can be relied on.
     pub fn kind(&self, trust_labels: bool) -> (Kind, bool) {
+        if let Some(k) = self.fix.kind {
+            return (k, true);
+        }
         match self.hint.kind {
             // Song titles use these words freely.
-            Some(k) if trust_labels && self.form != Form::Song => (k, true),
+            Some(k) if trust_labels && self.form() != Form::Song => (k, true),
             _ => (self.heard_kind.value, self.heard_kind.confidence > 0.5),
         }
     }
 
     /// Tempo to show. With `trust_labels`, a tempo written in the name or tags wins.
     pub fn bpm(&self, trust_labels: bool) -> Option<(f32, Source)> {
-        if trust_labels && self.form != Form::OneShot {
+        if let Some(b) = self.fix.bpm {
+            return Some((b, Source::You));
+        }
+        if trust_labels && self.form() != Form::OneShot {
             if let Some(b) = self.hint.bpm {
                 return Some((b, Source::Name));
             }
@@ -165,7 +203,11 @@ impl Analysis {
 
     /// Key to show for anything with harmony.
     pub fn key(&self, trust_labels: bool) -> Option<(Key, Source)> {
-        if self.kind(trust_labels).0.is_drum() {
+        if let Some(k) = self.fix.key {
+            return Some((k, Source::You));
+        }
+        // A note set by hand replaces a guessed key.
+        if self.fix.note.is_some() || self.kind(trust_labels).0.is_drum() {
             return None;
         }
         if trust_labels {
@@ -177,7 +219,7 @@ impl Analysis {
             }
             // The name gives a root but no mode: keep our mode when the root agrees.
             if let (Some(root), Some(k)) = (self.hint.root, self.heard_key)
-                && self.form != Form::OneShot
+                && self.form() != Form::OneShot
             {
                 return Some((Key::new(root, k.value.mode), Source::Name));
             }
@@ -187,7 +229,10 @@ impl Analysis {
 
     /// Root note to show for one-shots, where a full key would be a guess.
     pub fn note(&self, trust_labels: bool) -> Option<(u8, Source)> {
-        if self.form != Form::OneShot {
+        if let Some(n) = self.fix.note {
+            return Some((n, Source::You));
+        }
+        if self.form() != Form::OneShot {
             return None;
         }
         if trust_labels && let Some(r) = self.hint.root {
@@ -200,12 +245,12 @@ impl Analysis {
     /// closely related keys, are not disagreements.
     pub fn bpm_conflict(&self) -> bool {
         let (Some(label), Some(d)) = (self.hint.bpm.or(self.tag_bpm), self.heard_bpm) else { return false };
-        d.confidence > 0.85 && self.form != Form::OneShot && [0.5, 1.0, 2.0].iter().all(|r| (d.value * r / label - 1.0).abs() > 0.03)
+        self.fix.bpm.is_none() && d.confidence > 0.85 && self.form() != Form::OneShot && [0.5, 1.0, 2.0].iter().all(|r| (d.value * r / label - 1.0).abs() > 0.03)
     }
 
     pub fn key_conflict(&self) -> bool {
         let (Some(label), Some(d)) = (self.hint.key().or(self.tag_key), self.heard_key) else { return false };
-        d.confidence > 0.8 && !label.mixes_with(d.value) && label.tonic != d.value.tonic
+        self.fix.key.is_none() && self.fix.note.is_none() && d.confidence > 0.8 && !label.mixes_with(d.value) && label.tonic != d.value.tonic
     }
 
     /// 0..=1, one meaning indistinguishable to the type model.
@@ -319,7 +364,7 @@ pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
         seconds: e.seconds,
         sample_rate: e.stream.sample_rate,
         channels: e.stream.channels,
-        form,
+        heard_form: form,
         heard_kind: kind,
         heard_bpm,
         other_bpm,
@@ -335,6 +380,7 @@ pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
         tag_key: e.stream.tags.key.as_deref().and_then(|k| names::parse_key(k.trim())).and_then(|(r, m)| Some(Key::new(r, m.or(Some(Mode::Major))?))),
         thumb: e.thumb.to_vec(),
         print: hidden.iter().take(PRINT).map(|v| (v / top * 255.0) as u8).collect(),
+        fix: Fix::default(),
     }
 }
 

@@ -25,6 +25,8 @@ impl Job {
 struct Queue {
     jobs: VecDeque<Job>,
     paused: bool,
+    /// A preview is loading; the disk is its own for a moment.
+    held: bool,
     threads: usize,
     closed: bool,
 }
@@ -87,6 +89,11 @@ impl Pool {
         }
     }
 
+    pub fn hold(&self, held: bool) {
+        self.shared.lock().held = held;
+        self.shared.bell.notify_all();
+    }
+
     pub fn set_paused(&self, paused: bool) {
         self.shared.lock().paused = paused;
         self.shared.bell.notify_all();
@@ -111,9 +118,20 @@ impl Drop for Pool {
     }
 }
 
+/// Reads from this thread wait behind everyone else's.
+fn yield_disk() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: ioprio_set takes three integers; 1, 0 means the calling thread.
+    unsafe {
+        const BEST_EFFORT_LAST: libc::c_long = (2 << 13) | 7;
+        libc::syscall(libc::SYS_ioprio_set, 1 as libc::c_long, 0 as libc::c_long, BEST_EFFORT_LAST);
+    }
+}
+
 fn work(me: usize, shared: &Shared, tx: &Sender<Event>, wake: &Wake) {
     // A DAW running next door always gets the CPU first.
     let _ = thread_priority::set_current_thread_priority(thread_priority::ThreadPriority::Min);
+    yield_disk();
     let mut engine = Engine::new();
     loop {
         let job = {
@@ -122,7 +140,7 @@ fn work(me: usize, shared: &Shared, tx: &Sender<Event>, wake: &Wake) {
                 if q.closed {
                     return;
                 }
-                if !q.paused && me < q.threads && let Some(j) = q.jobs.pop_front() {
+                if !q.paused && !q.held && me < q.threads && let Some(j) = q.jobs.pop_front() {
                     break j;
                 }
                 q = shared.bell.wait(q).unwrap_or_else(|e| e.into_inner());

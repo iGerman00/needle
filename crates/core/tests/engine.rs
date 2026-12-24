@@ -82,7 +82,7 @@ fn hears_tempo_and_key() {
         let f = Temp::new(&format!("groove{bpm}.wav"));
         wav(&f.0, &groove(bpm, 8, &chords), 1);
         let a = engine.analyze(&f.0).unwrap();
-        assert_eq!(a.form, Form::Loop);
+        assert_eq!(a.form(), Form::Loop);
         let heard = a.heard_bpm.expect("tempo").value;
         assert!((heard - bpm).abs() < 0.1, "wanted {bpm}, heard {heard}");
         let k = a.heard_key.expect("key").value;
@@ -115,7 +115,7 @@ fn a_struck_note_reports_its_root() {
     let f = Temp::new("note.wav");
     wav(&f.0, &note, 1);
     let a = Engine::new().analyze(&f.0).unwrap();
-    assert_eq!(a.form, Form::OneShot);
+    assert_eq!(a.form(), Form::OneShot);
     assert_eq!(a.heard_note.expect("root").value, 7);
     assert!(a.heard_bpm.is_none());
     assert!((a.pitch_hz.expect("pitch") - 98.0).abs() < 1.0);

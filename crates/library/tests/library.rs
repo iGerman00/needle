@@ -81,3 +81,67 @@ fn a_damaged_cache_is_set_aside() {
     assert!(lib.entries[0].status.ready().is_some());
     assert!(dir.path().join("cache.damaged").exists());
 }
+
+#[test]
+fn corrections_outlive_the_cache_and_a_move() {
+    use needle_core::{Fix, Key, Kind, Mode, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (sounds, fixes) = (dir.path().join("sounds"), dir.path().join("corrections.json"));
+    std::fs::create_dir_all(sounds.join("new")).unwrap();
+    tone(&sounds.join("a.wav"), 220.0);
+    let first = |cache: &str| {
+        let mut lib = open(&dir.path().join(cache));
+        lib.keep_fixes_in(&fixes);
+        lib.add(&sounds);
+        settle(&mut lib);
+        lib
+    };
+    let mut lib = first("one.redb");
+    let key = Key::new(6, Mode::Minor);
+    lib.fix(&[0], |a| Fix { key: Some(key), kind: Some(Kind::Kick), ..a.fix }).unwrap();
+    lib.redo(&[0]);
+    settle(&mut lib);
+    let a = lib.entries[0].status.ready().unwrap();
+    assert_eq!(a.key(true), Some((key, Source::You)), "a drum still shows a key set by hand");
+    drop(lib);
+
+    std::fs::rename(sounds.join("a.wav"), sounds.join("new/a.wav")).unwrap();
+    let mut lib = first("two.redb");
+    assert_eq!(lib.entries[0].status.ready().unwrap().kind(false).0, Kind::Kick);
+    lib.fix(&[0], |_| Fix::default()).unwrap();
+    assert_ne!(lib.entries[0].status.ready().unwrap().key(true).map(|k| k.1), Some(Source::You));
+}
+
+#[test]
+fn checked_sounds_leave_no_trace_until_kept() {
+    use needle_core::{Fix, Key, Mode, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (sounds, fixes, cache) = (dir.path().join("sounds"), dir.path().join("corrections.json"), dir.path().join("cache.redb"));
+    std::fs::create_dir_all(&sounds).unwrap();
+    tone(&sounds.join("a.wav"), 220.0);
+    let mut lib = open(&cache);
+    lib.keep_fixes_in(&fixes);
+    settle(&mut lib);
+
+    let mut check = Library::unsaved(1, Arc::new(|| {}));
+    check.borrow_fixes(&lib);
+    check.add(&sounds.join("a.wav"));
+    settle(&mut check);
+    let key = Key::new(6, Mode::Minor);
+    check.fix(&[0], |a| Fix { key: Some(key), ..a.fix }).unwrap();
+    assert!(!fixes.exists() && lib.entries.is_empty() && lib.fix_count() == 0);
+
+    // Kept with its correction, and without being analysed again.
+    lib.learn(&check, &[0]).unwrap();
+    lib.set_paused(true);
+    lib.add(&sounds.join("a.wav"));
+    settle(&mut lib);
+    assert_eq!(lib.entries[0].status.ready().unwrap().key(true), Some((key, Source::You)));
+    drop(lib);
+    let mut lib = open(&cache);
+    lib.keep_fixes_in(&fixes);
+    lib.set_paused(true);
+    lib.add(&sounds.join("a.wav"));
+    settle(&mut lib);
+    assert_eq!(lib.entries[0].status.ready().unwrap().key(true), Some((key, Source::You)));
+}

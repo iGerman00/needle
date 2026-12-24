@@ -88,6 +88,20 @@ pub mod icons {
         }
     }
 
+    /// A screen with a window in it, small or nearly filling it.
+    fn screen(p: &Painter, c: Pos2, ink: Color32, window: Rect) {
+        p.rect_stroke(Rect::from_center_size(c, vec2(15.0, 12.0)), 2, Stroke::new(1.5, ink), StrokeKind::Inside);
+        p.rect_filled(window, 1, ink);
+    }
+
+    pub fn grow(p: &Painter, c: Pos2, ink: Color32) {
+        screen(p, c, ink, Rect::from_center_size(c, vec2(9.0, 6.0)));
+    }
+
+    pub fn shrink(p: &Painter, c: Pos2, ink: Color32) {
+        screen(p, c, ink, Rect::from_center_size(c + vec2(2.8, 1.8), vec2(5.0, 4.0)));
+    }
+
     pub fn cross(p: &Painter, c: Pos2, ink: Color32) {
         for d in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
             p.line_segment([c - d, c + d], Stroke::new(1.4, ink));
@@ -265,7 +279,9 @@ pub fn wave(p: &Painter, rect: Rect, thumb: &[u8], base: Color32, lit: Color32, 
 }
 
 /// The key wheel: twelve hours, minor inside, major outside. Returns a clicked key.
-pub fn key_wheel(ui: &mut Ui, m: &mut Motion, size: f32, chosen: Option<needle_core::Key>, neighbours: bool, notation: needle_core::Notation) -> Option<needle_core::Key> {
+/// With `dim`, keys outside the choice fade back.
+#[allow(clippy::too_many_arguments)]
+pub fn key_wheel(ui: &mut Ui, m: &mut Motion, size: f32, chosen: Option<needle_core::Key>, neighbours: bool, dim: bool, notation: needle_core::Notation) -> Option<needle_core::Key> {
     use needle_core::{Key, Mode};
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let c = rect.center();
@@ -283,8 +299,8 @@ pub fn key_wheel(ui: &mut Ui, m: &mut Motion, size: f32, chosen: Option<needle_c
     for (mode, a, b) in rings {
         for hour in 1..=12u8 {
             let key = Key::from_camelot(hour, mode);
-            let on = chosen.is_none_or(|k| k == key || (neighbours && k.mixes_with(key)));
-            let t = m.to(("wheel", key.index()), if on { 1.0 } else { 0.22 } + if hover == Some(key) { 0.25 } else { 0.0 }, QUICK);
+            let on = !dim || chosen.is_none_or(|k| k == key || (neighbours && k.mixes_with(key)));
+            let t = m.to(("wheel", dim, key.index()), if on { 1.0 } else { 0.22 } + if hover == Some(key) { 0.25 } else { 0.0 }, QUICK);
             let color = mix(WELL, hour_color(hour, mode == Mode::Minor), t.min(1.0));
             let color = if t > 1.0 { shade(color, (t - 1.0) * 0.9) } else { color };
             let (from, to) = (hour_angle(hour as f32 - 0.5) + 0.018, hour_angle(hour as f32 + 0.5) - 0.018);

@@ -8,8 +8,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use needle_core::{decode, dsp::Resampler};
 
-/// Frames per block; about a third of a second.
-const BLOCK: usize = 16_384;
+/// Frames per block; under a tenth of a second, so playback starts quickly.
+const BLOCK: usize = 4096;
+/// Seconds decoded ahead before sound starts, or resumes after the disk fell behind.
+const HEAD_START: f32 = 0.3;
 const MAX_SECONDS: f64 = 15.0 * 60.0;
 const NO_SEEK: u64 = u64::MAX;
 
@@ -44,6 +46,8 @@ struct Shared {
     level: AtomicU32,
     ended: AtomicBool,
     broken: AtomicBool,
+    /// Times the decoder could not keep up.
+    stalls: AtomicU32,
 }
 
 pub struct Player {
@@ -70,6 +74,7 @@ impl Player {
                 level: AtomicU32::new(0),
                 ended: AtomicBool::new(false),
                 broken: AtomicBool::new(false),
+                stalls: AtomicU32::new(0),
             }),
             stream: None,
             rate: 48_000,
@@ -88,15 +93,18 @@ impl Player {
             return Ok(());
         }
         let device = cpal::default_host().default_output_device().ok_or("No audio output found")?;
-        let config = device.default_output_config().map_err(|e| format!("Audio output unavailable: {e}"))?;
-        self.rate = config.sample_rate();
+        let supported = device.default_output_config().map_err(|e| format!("Audio output unavailable: {e}"))?;
+        self.rate = supported.sample_rate();
         let s = &self.shared;
-        let stream = match config.sample_format() {
-            SampleFormat::F32 => start::<f32>(&device, config.into(), s),
-            SampleFormat::I16 => start::<i16>(&device, config.into(), s),
-            SampleFormat::I32 => start::<i32>(&device, config.into(), s),
-            SampleFormat::U16 => start::<u16>(&device, config.into(), s),
-            SampleFormat::U8 => start::<u8>(&device, config.into(), s),
+        let (format, size) = (supported.sample_format(), buffer_size(supported.buffer_size()));
+        let mut config: cpal::StreamConfig = supported.into();
+        config.buffer_size = size;
+        let stream = match format {
+            SampleFormat::F32 => start::<f32>(&device, config, s),
+            SampleFormat::I16 => start::<i16>(&device, config, s),
+            SampleFormat::I32 => start::<i32>(&device, config, s),
+            SampleFormat::U16 => start::<u16>(&device, config, s),
+            SampleFormat::U8 => start::<u8>(&device, config, s),
             other => return Err(format!("Audio output uses an unsupported format ({other})")),
         }
         .map_err(|e| format!("Audio output unavailable: {e}"))?;
@@ -167,6 +175,16 @@ impl Player {
         }
     }
 
+    #[allow(dead_code)]
+    pub fn stalls(&self) -> u32 {
+        self.shared.stalls.load(Relaxed)
+    }
+
+    /// Still reading the current file from disk.
+    pub fn loading(&self) -> bool {
+        self.playing() && self.track.as_ref().is_some_and(|t| !t.finished.load(Relaxed))
+    }
+
     pub fn stop(&mut self) {
         self.shared.playing.store(false, Relaxed);
     }
@@ -217,6 +235,30 @@ impl Drop for Player {
     }
 }
 
+/// Linux sound servers run every program at the smallest buffer any of them asks
+/// for, and the ALSA default is tiny. Asking for a relaxed one keeps the whole
+/// system from crackling; other platforms choose well by themselves.
+fn buffer_size(range: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    const FRAMES: u32 = 2048;
+    match range {
+        _ if !cfg!(target_os = "linux") => cpal::BufferSize::Default,
+        cpal::SupportedBufferSize::Range { min, max } => cpal::BufferSize::Fixed(FRAMES.clamp(*min, (*max).max(*min))),
+        cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Fixed(FRAMES),
+    }
+}
+
+/// Ask for real-time scheduling, as audio threads should have. Refusal is fine.
+fn hurry() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: plain system calls on the calling thread with a valid parameter block.
+    unsafe {
+        let param = libc::sched_param { sched_priority: 10 };
+        if libc::sched_setscheduler(0, libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK, &param) != 0 {
+            libc::setpriority(libc::PRIO_PROCESS, 0, -11);
+        }
+    }
+}
+
 fn fill(track: &Track, path: &Path, rate: u32) {
     let mut lanes: Option<[Resampler; 2]> = None;
     let mut split = [Vec::new(), Vec::new()];
@@ -263,7 +305,11 @@ fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: cpal::
     let s = shared.clone();
     let on_error = shared.clone();
     let channels = config.channels.max(1) as usize;
-    let ramp = 1.0 / (config.sample_rate as f32 * 0.004);
+    let fade = (config.sample_rate as f32 * 0.004) as u64;
+    let ramp = 1.0 / fade as f32;
+    let head_start = (config.sample_rate as f32 * HEAD_START) as u64;
+    let mut waiting = true;
+    let mut hurried = false;
     let mut track: Option<Arc<Track>> = None;
     let mut pos = 0u64;
     let mut gain = 0.0f32;
@@ -271,19 +317,34 @@ fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: cpal::
     device.build_output_stream::<T, _, _>(
         config,
         move |data, _| {
+            if !std::mem::replace(&mut hurried, true) {
+                hurry();
+            }
             let volume = f32::from_bits(s.volume.load(Relaxed));
             let looped = s.looped.load(Relaxed);
             let (mut sum, mut n) = (0.0f32, 0u32);
             for frame in data.chunks_mut(channels) {
                 let swapping = s.swap.load(Acquire);
                 let seeking = s.seek.load(Relaxed) != NO_SEEK;
-                let want = if s.playing.load(Relaxed) && !swapping && !seeking { 1.0 } else { 0.0 };
+                if let Some(t) = &track {
+                    // Fade out before running dry, and wait for a head start before going on.
+                    let finished = t.finished.load(Acquire);
+                    let ahead = t.ready.load(Acquire).saturating_sub(pos);
+                    if finished || ahead >= head_start {
+                        waiting = false;
+                    } else if ahead <= fade && !waiting {
+                        waiting = true;
+                        s.stalls.fetch_add(1, Relaxed);
+                    }
+                }
+                let want = if s.playing.load(Relaxed) && !swapping && !seeking && !waiting { 1.0 } else { 0.0 };
                 gain += (want - gain).clamp(-ramp, ramp);
                 if gain <= 0.0 {
                     // Silent: the only moment it is safe to change anything.
                     if swapping && let Ok(mut next) = s.next.try_lock() {
                         let old = std::mem::replace(&mut track, next.take());
                         pos = 0;
+                        waiting = true;
                         s.swap.store(false, Release);
                         drop(next);
                         if let Some(old) = old
@@ -294,6 +355,7 @@ fn start<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: cpal::
                         }
                     } else if seeking && !swapping {
                         pos = s.seek.swap(NO_SEEK, Relaxed);
+                        waiting = true;
                     }
                 }
                 let mut v = [0.0; 2];

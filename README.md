@@ -16,7 +16,11 @@ If a name already says "Bass Loop 128 BPM F#m", Needle uses that. It still liste
 
 ## Using it
 
-Drop folders on the window, or press **Add folder**.
+Needle has two tabs.
+
+**Library** is for sounds you own. Drop folders or files on the window, or press **Add folder**.
+
+**Check** is for a quick look. Drop files in, or open them with Needle from your file manager. You get key, tempo and character without adding anything: Needle writes nothing down and forgets the files when it closes. **Add to library** keeps the ones you like.
 
 | To do this | Do that |
 |---|---|
@@ -25,10 +29,28 @@ Drop folders on the window, or press **Add folder**.
 | Search | Ctrl/Cmd F. Try `kick`, `Am 128`, `8A`, `120-126` |
 | Find sounds that fit | **Goes with this**: matching keys within 6% of the tempo |
 | Find sounds like this one | **Similar sounds** |
-| Move a sound to your DAW | Drag it out (Windows, macOS), or Ctrl/Cmd C and paste |
+| Move sounds to your DAW | Drag them out of the list, or Ctrl/Cmd C and paste |
+| Pick several | Ctrl/Cmd or Shift click, Ctrl/Cmd A |
+| Correct a reading | Click the key, tempo or type beside the waveform |
+| Switch tabs | Ctrl/Cmd 1 and 2 |
 | Clear every filter | Esc |
 
-Results are cached, so a folder is only analysed once. Changed files are noticed on the next start.
+### Calling it up
+
+Turn on **Call up with Ctrl+Alt+N** in Settings. The key brings Needle to the front with the cursor in the search box; pressing it again, or Esc, puts it away. The button beside Settings switches to a small window that fits next to a DAW.
+
+On KDE the key also starts Needle when it is closed. On Windows, macOS and other X11 desktops it works while Needle is running. On other Wayland desktops, bind a key to the command `needle` in the system settings: a second start calls up the first window.
+
+### Corrections and where things are kept
+
+Click a key, tempo or type to set it yourself. Tempo can be tapped. With several sounds picked, all of them are corrected. A correction outranks everything Needle hears or reads, and can be undone.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Corrections | `~/.local/share/Needle/corrections.json` | `~/Library/Application Support/Needle/corrections.json` | `%APPDATA%\Needle\corrections.json` |
+| Results | `~/.cache/Needle/results.redb` | `~/Library/Caches/Needle/results.redb` | `%LOCALAPPDATA%\Needle\results.redb` |
+
+Results are a cache, so a folder is only analysed once, and deleting the file costs nothing but time. Corrections cannot be recomputed: back that file up. They follow a file that is moved, by its name and size. Your audio files are never changed.
 
 ## Accuracy
 

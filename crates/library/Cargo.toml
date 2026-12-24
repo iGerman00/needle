@@ -18,5 +18,5 @@ thread-priority = "3"
 [dev-dependencies]
 tempfile = "3"
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

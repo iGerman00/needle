@@ -1,7 +1,7 @@
 //! The channel strip: everything known about the selected sound.
 
 use eframe::egui::{self, Align2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use needle_core::{Analysis, Form, Mode, Notation, Source, key::note_name};
+use needle_core::{Analysis, Fix, Form, Mode, Notation, Source, key::note_name};
 
 use crate::app::{App, clock, show_bpm};
 use crate::motion::FLYING;
@@ -9,7 +9,7 @@ use crate::theme::*;
 use crate::widgets::{self, icons};
 
 impl App {
-    pub fn strip(&mut self, ui: &mut Ui, rect: Rect) {
+    pub fn strip(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
         let ui = &mut ui;
         ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
@@ -19,16 +19,16 @@ impl App {
         let room = ((rect.height() - 480.0) / 180.0).clamp(0.0, 1.0);
         widgets::vu_meter(ui, &mut self.motion, &self.surface, vec2(rect.width(), egui::lerp(104.0..=142.0, room)), level, awake);
         ui.add_space(10.0);
-        egui::ScrollArea::vertical().id_salt("strip").auto_shrink(false).show(ui, |ui| self.strip_body(ui, rect.width(), egui::lerp(96.0..=128.0, room)));
+        egui::ScrollArea::vertical().id_salt("strip").auto_shrink(false).show(ui, |ui| self.strip_body(ui, rect.width(), egui::lerp(96.0..=128.0, room), frame));
     }
 
-    fn strip_body(&mut self, ui: &mut Ui, width: f32, throw: f32) {
+    fn strip_body(&mut self, ui: &mut Ui, width: f32, throw: f32, frame: &eframe::Frame) {
         let current = self.current().map(|(e, a)| (e.name.clone(), e.path.clone(), a.cloned()));
         let id = self.selected;
         let analysis = current.as_ref().and_then(|c| c.2.as_ref());
 
         // Name.
-        let (r, hit) = ui.allocate_exact_size(vec2(width, 38.0), Sense::hover());
+        let (r, hit) = ui.allocate_exact_size(vec2(width, 38.0), Sense::drag());
         match &current {
             Some((name, path, _)) => {
                 let stem = name.rsplit_once('.').map_or(name.as_str(), |s| s.0);
@@ -37,7 +37,10 @@ impl App {
                 job.wrap.break_anywhere = true;
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, LEGEND);
-                hit.on_hover_text(path.display().to_string());
+                if let Some(id) = id.filter(|_| hit.drag_started()) {
+                    self.drag_out(id, frame);
+                }
+                hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(path.display().to_string());
             }
             None => {
                 ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Select a sound to hear it", body(14.5), QUIET);
@@ -46,30 +49,7 @@ impl App {
         ui.add_space(6.0);
 
         // Waveform and transport.
-        let (r, hit) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click_and_drag());
-        self.surface.well(ui.painter(), r, 5);
-        if let (Some(a), Some((_, path, _))) = (analysis, &current) {
-            let loaded = self.player.path.as_ref() == Some(path);
-            let part = if loaded { (self.player.seconds() / a.seconds.max(0.01)).clamp(0.0, 1.0) } else { 0.0 };
-            let inner = r.shrink2(vec2(9.0, 7.0));
-            widgets::wave(ui.painter(), inner, &a.thumb, FAINT, LAMP, part);
-            if loaded {
-                let x = inner.left() + inner.width() * part;
-                ui.painter().vline(x, r.y_range().shrink(4.0), Stroke::new(1.5, LEGEND));
-            }
-            if (hit.clicked() || hit.dragged())
-                && let Some(q) = hit.interact_pointer_pos()
-            {
-                let t = ((q.x - inner.left()) / inner.width()).clamp(0.0, 0.999) * a.seconds;
-                if !loaded && let Some(id) = id {
-                    self.play(id);
-                } else if !self.player.playing() && hit.clicked() {
-                    self.player.toggle();
-                }
-                self.player.seek(t);
-            }
-            hit.on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
+        self.big_wave(ui, vec2(width, 52.0));
         ui.add_space(9.0);
         ui.horizontal(|ui| {
             let playing = self.player.playing();
@@ -82,6 +62,7 @@ impl App {
             let looped = self.loop_on;
             if widgets::icon_button(ui, &mut self.motion, vec2(38.0, 30.0), "Repeat", looped, LAMP, icons::repeat).clicked() {
                 self.loop_on = !looped;
+                self.loop_open = false;
                 self.player.set_looped(self.loop_on);
             }
             ui.add_space(4.0);
@@ -143,6 +124,91 @@ impl App {
         }
     }
 
+    fn big_wave(&mut self, ui: &mut Ui, size: egui::Vec2) {
+        let (r, hit) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        self.surface.well(ui.painter(), r, 5);
+        let Some((path, seconds, thumb)) = self.current().and_then(|(e, a)| a.map(|a| (e.path.clone(), a.seconds, a.thumb.clone()))) else { return };
+        let loaded = self.player.path.as_ref() == Some(&path);
+        let part = if loaded { (self.player.seconds() / seconds.max(0.01)).clamp(0.0, 1.0) } else { 0.0 };
+        let inner = r.shrink2(vec2(9.0, 7.0));
+        widgets::wave(ui.painter(), inner, &thumb, FAINT, LAMP, part);
+        if loaded {
+            let x = inner.left() + inner.width() * part;
+            ui.painter().vline(x, r.y_range().shrink(4.0), Stroke::new(1.5, LEGEND));
+        }
+        if (hit.clicked() || hit.dragged())
+            && let Some(q) = hit.interact_pointer_pos()
+        {
+            let t = ((q.x - inner.left()) / inner.width()).clamp(0.0, 0.999) * seconds;
+            if !loaded && let Some(id) = self.selected {
+                self.play(id);
+            } else if !self.player.playing() && hit.clicked() {
+                self.player.toggle();
+            }
+            self.player.seek(t);
+        }
+        hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+
+    /// A reading that can be clicked to put it right.
+    fn reading_button(&mut self, ui: &Ui, rect: Rect, name: &str, on: bool) -> egui::Response {
+        let r = ui.interact(rect, egui::Id::unique(("reading", name)), if on { Sense::click() } else { Sense::hover() });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, format!("Correct the {name}")));
+        let lit = self.motion.to(("reading", name), (on && (r.hovered() || r.has_focus())) as u8 as f32, crate::motion::QUICK).clamp(0.0, 1.0);
+        ui.painter().rect_filled(rect, 5, light((lit * 16.0) as u8));
+        if on { r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Not right? Click to set the {name}.")) } else { r }
+    }
+
+    /// Everything that matters, in one row, for the small window.
+    pub fn small_strip(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
+        let current = self.current().map(|(e, a)| (e.name.clone(), a.cloned()));
+        let a = current.as_ref().and_then(|c| c.1.as_ref());
+        let (trust, notation) = (self.settings.trust_labels, self.settings.notation);
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
+        let ui = &mut ui;
+
+        let name = Rect::from_min_size(rect.min, vec2(rect.width(), 22.0));
+        let text = current.as_ref().map_or("Select a sound to hear it", |c| c.0.rsplit_once('.').map_or(c.0.as_str(), |s| s.0));
+        let mut job = egui::text::LayoutJob::simple_singleline(text.into(), body(13.5), if current.is_some() { LEGEND } else { QUIET });
+        job.wrap = egui::text::TextWrapping::truncate_at_width(name.width());
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(name.left(), name.center().y - g.size().y / 2.0), g, LEGEND);
+        if let Some(id) = self.selected {
+            let grip = ui.interact(name, egui::Id::unique("small name"), Sense::drag()).on_hover_cursor(egui::CursorIcon::Grab);
+            if grip.drag_started() {
+                self.drag_out(id, frame);
+            }
+        }
+
+        let row = Rect::from_min_max(pos2(rect.left(), name.bottom() + 6.0), rect.max);
+        let key = Rect::from_min_max(pos2(row.right() - 150.0, row.top()), pos2(row.right() - 78.0, row.bottom()));
+        let tempo = Rect::from_min_max(pos2(row.right() - 74.0, row.top()), row.max);
+        let mut left = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(row.min, pos2(key.left() - 8.0, row.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        left.spacing_mut().item_spacing.x = 8.0;
+        let playing = self.player.playing();
+        left.add_enabled_ui(current.is_some(), |ui| {
+            if widgets::icon_button(ui, &mut self.motion, vec2(44.0, row.height() - 4.0), if playing { "Pause" } else { "Play" }, playing, PLAY, if playing { icons::pause } else { icons::play }).clicked() {
+                self.toggle_play();
+            }
+        });
+        let size = vec2(left.available_width(), row.height() - 2.0);
+        self.big_wave(&mut left, size);
+
+        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())));
+        let bpm = a.and_then(|a| a.bpm(trust));
+        for (what, spot, big, under) in [
+            ("key", key, key_text, "key"),
+            ("tempo", tempo, bpm.map(|b| show_bpm(b.0)), "BPM"),
+        ] {
+            let r = self.reading_button(ui, spot, what, a.is_some());
+            ui.painter().text(pos2(spot.center().x, spot.top() + 15.0), Align2::CENTER_CENTER, big.unwrap_or("–".into()), legend(22.0), LEGEND);
+            ui.painter().text(pos2(spot.center().x, spot.bottom() - 9.0), Align2::CENTER_CENTER, under, legend(11.5), QUIET);
+            if let (Some(a), Some(id)) = (a, self.selected) {
+                if what == "key" { self.key_menu(&r, id, a) } else { self.tempo_fix_menu(&r, id, a) }
+            }
+        }
+    }
+
     fn key_and_tempo(&mut self, ui: &mut Ui, width: f32, analysis: Option<&Analysis>) {
         let (area, _) = ui.allocate_exact_size(vec2(width, 108.0), Sense::hover());
         let trust = self.settings.trust_labels;
@@ -151,6 +217,15 @@ impl App {
         // Key: a knob whose pointer sits at the key's hour on the wheel.
         let key = analysis.and_then(|a| a.key(trust));
         let note = analysis.and_then(|a| a.note(trust));
+        let split = area.left() + width * 0.655;
+        let left = Rect::from_min_max(area.min, pos2(split - 6.0, area.max.y));
+        let right = Rect::from_min_max(pos2(split, area.top()), pos2(area.right(), area.top() + 82.0));
+        let on_key = self.reading_button(ui, left, "key", analysis.is_some());
+        let on_tempo = self.reading_button(ui, right.expand2(vec2(4.0, 0.0)), "tempo", analysis.is_some());
+        if let (Some(a), Some(id)) = (analysis, self.selected) {
+            self.key_menu(&on_key, id, a);
+            self.tempo_fix_menu(&on_tempo, id, a);
+        }
         let c = pos2(area.left() + 46.0, area.top() + 50.0);
         let hour = key.map_or(12.0, |k| k.0.camelot_hour() as f32);
         // Turn the short way round.
@@ -173,8 +248,7 @@ impl App {
         widgets::big_knob(p, c, 34.0, turn, mix(CAP, color, lit));
 
         let x = area.left() + 100.0;
-        let half = area.left() + width * 0.655;
-        let clip = p.with_clip_rect(Rect::from_min_max(area.min, pos2(half - 6.0, area.max.y)).intersect(ui.clip_rect()));
+        let clip = p.with_clip_rect(Rect::from_min_max(area.min, pos2(split - 6.0, area.max.y)).intersect(ui.clip_rect()));
         let (big, small) = match (key, note) {
             (Some((k, _)), _) => (k.show(notation), if notation == Notation::Camelot || notation == Notation::OpenKey { k.long_name(notation) } else { k.show(Notation::Camelot) }),
             (None, Some((n, _))) => (note_name(n, notation).to_string(), "root note".into()),
@@ -189,6 +263,7 @@ impl App {
                 Some(_) if conflict => (heard.map_or(String::new(), |h| format!("sounds {}", h.value.show(notation))), LAMP),
                 Some(Source::Name) => ("from name".into(), QUIET),
                 Some(Source::Tag) => ("from tag".into(), QUIET),
+                Some(Source::You) => ("set by you".into(), QUIET),
                 Some(Source::Audio) => (sureness(heard.map(|h| h.confidence).or(a.heard_note.map(|h| h.confidence))).into(), QUIET),
                 None => (String::new(), QUIET),
             };
@@ -196,10 +271,7 @@ impl App {
         }
 
         // Tempo: digits roll to the new value.
-        let tempo = analysis.and_then(|a| {
-            let (e, _) = self.current()?;
-            self.reading().tempo(e, a)
-        });
+        let tempo = analysis.and_then(|a| self.reading().tempo(a));
         let shown = tempo.map(|t| {
             let v = self.motion.to("bpm", t.0, FLYING);
             if (v - t.0).abs() < 0.4 { t.0 } else { v.round() }
@@ -208,16 +280,16 @@ impl App {
         let p = ui.painter();
         p.text(pos2(right, area.top() + 26.0), Align2::RIGHT_CENTER, shown.map_or("–".into(), show_bpm), legend(34.0), LEGEND);
         p.text(pos2(right, area.top() + 53.0), Align2::RIGHT_CENTER, match analysis {
-            Some(a) if tempo.is_none() => if a.form == Form::OneShot { "one-shot" } else { "no clear tempo" },
+            Some(a) if tempo.is_none() => if a.form() == Form::OneShot { "one-shot" } else { "no clear tempo" },
             _ => "BPM",
         }, legend(14.0), QUIET);
         let (Some(a), Some((bpm, source)), Some(id)) = (analysis, tempo, self.selected) else { return };
         let (text, ink) = match source {
-            None => ("set by you".to_string(), QUIET),
-            Some(_) if trust && a.bpm_conflict() => (a.heard_bpm.map_or(String::new(), |h| format!("sounds {}", show_bpm(h.value))), LAMP),
-            Some(Source::Name) => ("from name".into(), QUIET),
-            Some(Source::Tag) => ("from tag".into(), QUIET),
-            Some(Source::Audio) => (sureness(a.heard_bpm.map(|h| h.confidence)).into(), QUIET),
+            Source::You => ("set by you".to_string(), QUIET),
+            _ if trust && a.bpm_conflict() => (a.heard_bpm.map_or(String::new(), |h| format!("sounds {}", show_bpm(h.value))), LAMP),
+            Source::Name => ("from name".into(), QUIET),
+            Source::Tag => ("from tag".into(), QUIET),
+            Source::Audio => (sureness(a.heard_bpm.map(|h| h.confidence)).into(), QUIET),
         };
         p.text(pos2(right, area.top() + 72.0), Align2::RIGHT_CENTER, text, legend(12.5), ink);
         let spot = Rect::from_min_size(pos2(right - 78.0, area.top() + 84.0), vec2(78.0, 22.0));
@@ -227,18 +299,21 @@ impl App {
             let to = bpm * by;
             ui.add_enabled_ui((30.0..=300.0).contains(&to), |ui| {
                 if widgets::lamp_button(ui, &mut self.motion, vec2(32.0, 21.0), name, false, LAMP).on_hover_text(help).clicked() {
-                    // Back at the original value there is nothing left to correct.
-                    let original = a.bpm(trust).is_some_and(|b| (b.0 - to).abs() < 0.01);
-                    self.fix_tempo(id, (!original).then_some(to));
+                    self.correct(id, |a| {
+                        let to = a.bpm(trust).map(|b| b.0 * by);
+                        // Back at the detected value there is nothing left to correct.
+                        let bare = Analysis { fix: Fix { bpm: None, ..a.fix }, ..a.clone() }.bpm(trust).map(|b| b.0);
+                        Fix { bpm: to.filter(|t| bare.is_none_or(|b| (b - t).abs() > 0.01)), ..a.fix }
+                    });
                 }
             });
         }
     }
 
-    fn facts(&self, ui: &mut Ui, width: f32, a: &Analysis) {
+    fn facts(&mut self, ui: &mut Ui, width: f32, a: &Analysis) {
         let minus = |s: String| s.replace('-', "−");
         let mut facts = vec![
-            ("Type", if a.form == Form::Song { "Song".into() } else { format!("{}, {}", a.kind(self.settings.trust_labels).0.label(), a.form.label().to_lowercase()) }),
+            ("Type", if a.form() == Form::Song { "Song".into() } else { format!("{}, {}", a.kind(self.settings.trust_labels).0.label(), a.form().label().to_lowercase()) }),
             ("Length", clock(a.seconds)),
             ("Loudness", minus(format!("{:.1} LUFS", a.levels.lufs))),
             ("True peak", minus(format!("{:.1} dB", a.levels.peak_db))),
@@ -253,8 +328,14 @@ impl App {
             facts.push(("Pitch", format!("{}{}, {hz:.0} Hz", note_name(n.rem_euclid(12) as u8, self.settings.notation), n.div_euclid(12) - 1)));
         }
         let col = (width - 16.0) / 2.0;
-        for pair in facts.chunks(2) {
+        for (line, pair) in facts.chunks(2).enumerate() {
             let (r, _) = ui.allocate_exact_size(vec2(width, 21.0), Sense::hover());
+            if line == 0 {
+                let hit = self.reading_button(ui, Rect::from_min_size(r.min, vec2(col, r.height())).expand2(vec2(4.0, 0.0)), "type", true);
+                if let Some(id) = self.selected {
+                    self.type_menu(&hit, id, a);
+                }
+            }
             for (i, (name, value)) in pair.iter().enumerate() {
                 let x = r.left() + i as f32 * (col + 16.0);
                 ui.painter().text(pos2(x, r.center().y), Align2::LEFT_CENTER, *name, legend(12.5), QUIET);

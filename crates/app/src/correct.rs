@@ -1,0 +1,189 @@
+//! Putting right what was detected wrong. Every reading is its own button: click
+//! the key, tempo or type to change it.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, RichText, Ui, vec2};
+use needle_core::{Analysis, Fix, Form, Key, Kind, key::note_name};
+
+use crate::app::{App, show_bpm};
+use crate::theme::*;
+use crate::widgets;
+
+/// Tempo from tapping along.
+#[derive(Default)]
+pub struct Taps(Vec<Instant>);
+
+impl Taps {
+    /// The tempo so far, once there are enough taps to mean something.
+    fn tap(&mut self, now: Instant) -> Option<f32> {
+        if self.0.last().is_some_and(|t| now - *t > Duration::from_secs(2)) {
+            self.0.clear();
+        }
+        self.0.push(now);
+        let beats = self.0.len() - 1;
+        (beats >= 3).then(|| ((now - self.0[0]).as_secs_f32() / beats as f32).recip() * 60.0)
+    }
+}
+
+fn menu(r: &egui::Response, body: impl FnOnce(&mut Ui)) {
+    egui::Popup::menu(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+        body(ui);
+    });
+}
+
+impl App {
+    /// Correct one sound, or all picked ones when it is among them.
+    pub fn correct(&mut self, id: u32, change: impl Fn(&Analysis) -> Fix) {
+        let ids: Vec<usize> = self.targets(id).into_iter().map(|i| i as usize).collect();
+        if let Err(e) = self.lib.fix(&ids, change) {
+            self.say(format!("Could not save the correction: {e}"));
+        } else if ids.len() > 1 {
+            self.say(format!("Corrected {} sounds", ids.len()));
+        }
+        self.redraw_list();
+    }
+
+    fn heading(&self, ui: &mut Ui, id: u32, what: &str) {
+        let n = self.targets(id).len();
+        ui.label(RichText::new(if n > 1 { format!("Set the {what} of {n} sounds") } else { format!("Set the {what}") }).color(QUIET));
+    }
+
+    /// Always there, so the panel keeps its size; lit only when there is something to undo.
+    fn undo(&mut self, ui: &mut Ui, id: u32, width: f32, fixed: bool, clear: impl Fn(&mut Fix)) {
+        let hit = ui.add_enabled_ui(fixed, |ui| widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "Undo correction", false, LAMP).clicked()).inner;
+        if hit {
+            self.correct(id, |a| {
+                let mut f = a.fix;
+                clear(&mut f);
+                f
+            });
+        }
+    }
+
+    pub fn key_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
+        let (trust, notation) = (self.settings.trust_labels, self.settings.notation);
+        let one_shot = a.form() == Form::OneShot && a.key(trust).is_none();
+        menu(r, |ui| {
+            ui.set_width(268.0);
+            if one_shot {
+                self.heading(ui, id, "root note");
+                let now = a.note(trust).map(|n| n.0);
+                egui::Grid::new("notes").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+                    for n in 0..12u8 {
+                        if widgets::lamp_button(ui, &mut self.motion, vec2(40.0, 30.0), note_name(n, notation), now == Some(n), LAMP).clicked() {
+                            self.correct(id, |a| Fix { note: Some(n), ..a.fix });
+                        }
+                        if n % 6 == 5 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            } else {
+                self.heading(ui, id, "key");
+                let now = a.key(trust).map(|k| k.0);
+                if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, now, false, false, notation) {
+                    self.correct(id, |a| Fix { key: Some(k), note: None, ..a.fix });
+                }
+                // The two mistakes a listener makes too, one click away.
+                if let Some(k) = now {
+                    let relative = Key::from_camelot(k.camelot_hour(), if k.mode == needle_core::Mode::Major { needle_core::Mode::Minor } else { needle_core::Mode::Major });
+                    let parallel = Key::new(k.tonic, relative.mode);
+                    ui.horizontal(|ui| {
+                        for (what, k) in [("Relative", relative), ("Same root", parallel)] {
+                            if widgets::lamp_button(ui, &mut self.motion, vec2(131.0, 28.0), &format!("{what} {}", k.show(notation)), false, LAMP).clicked() {
+                                self.correct(id, |a| Fix { key: Some(k), note: None, ..a.fix });
+                            }
+                        }
+                    });
+                }
+            }
+            self.undo(ui, id, 268.0, a.fix.key.is_some() || a.fix.note.is_some(), |f| (f.key, f.note) = (None, None));
+        });
+    }
+
+    pub fn tempo_fix_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
+        let now = a.bpm(self.settings.trust_labels).map(|b| b.0);
+        menu(r, |ui| {
+            ui.set_width(222.0);
+            self.heading(ui, id, "tempo");
+            ui.horizontal(|ui| {
+                let mut bpm = now.unwrap_or(120.0);
+                let edit = ui.add_sized(vec2(108.0, 30.0), egui::DragValue::new(&mut bpm).range(30.0..=300.0).speed(0.1).max_decimals(2).suffix(" BPM").update_while_editing(false));
+                if edit.changed() {
+                    self.correct(id, |a| Fix { bpm: Some(bpm), ..a.fix });
+                }
+                let tap = widgets::lamp_button(ui, &mut self.motion, vec2(108.0, 30.0), "Tap along", false, LAMP);
+                // On the press: that is when the finger lands on the beat.
+                if tap.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed())
+                    && let Some(b) = self.taps.tap(Instant::now())
+                    && (30.0..=300.0).contains(&b)
+                {
+                    self.correct(id, |a| Fix { bpm: Some(b.round()), ..a.fix });
+                }
+            });
+            if let Some(b) = now {
+                let mut offers = vec![b / 2.0, b * 2.0];
+                offers.extend(a.heard_bpm.map(|h| h.value).into_iter().chain(a.other_bpm));
+                let mut seen = vec![b];
+                offers.retain(|o| {
+                    let new = (30.0..=300.0).contains(o) && seen.iter().all(|s: &f32| (s - o).abs() > 0.05);
+                    seen.push(*o);
+                    new
+                });
+                ui.horizontal(|ui| {
+                    for o in offers {
+                        if widgets::lamp_button(ui, &mut self.motion, vec2(50.0, 28.0), &show_bpm(o), false, LAMP).clicked() {
+                            self.correct(id, |a| Fix { bpm: Some(o), ..a.fix });
+                        }
+                    }
+                });
+            }
+            self.undo(ui, id, 222.0, a.fix.bpm.is_some(), |f| f.bpm = None);
+        });
+    }
+
+    pub fn type_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
+        menu(r, |ui| {
+            ui.set_width(270.0);
+            self.heading(ui, id, "type");
+            ui.horizontal(|ui| {
+                for f in Form::ALL {
+                    if widgets::lamp_button(ui, &mut self.motion, vec2(86.0, 28.0), f.label(), a.form() == f, LAMP).clicked() {
+                        self.correct(id, |a| Fix { form: Some(f), ..a.fix });
+                    }
+                }
+            });
+            let now = a.kind(self.settings.trust_labels).0;
+            egui::Grid::new("kinds").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
+                for (i, k) in Kind::ALL.into_iter().enumerate() {
+                    if widgets::lamp_button(ui, &mut self.motion, vec2(86.0, 26.0), k.label(), k == now, LAMP).clicked() {
+                        self.correct(id, |a| Fix { kind: Some(k), ..a.fix });
+                    }
+                    if i % 3 == 2 {
+                        ui.end_row();
+                    }
+                }
+            });
+            self.undo(ui, id, 270.0, a.fix.kind.is_some() || a.fix.form.is_some(), |f| (f.kind, f.form) = (None, None));
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tapping_finds_the_tempo() {
+        let (mut taps, start) = (Taps::default(), Instant::now());
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(taps.tap(at(0)), None);
+        assert_eq!(taps.tap(at(500)), None);
+        assert_eq!(taps.tap(at(1000)), None);
+        assert!((taps.tap(at(1500)).unwrap() - 120.0).abs() < 0.01);
+        // A long pause starts over.
+        assert_eq!(taps.tap(at(9000)), None);
+    }
+}
