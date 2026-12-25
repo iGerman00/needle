@@ -8,7 +8,7 @@ use eframe::egui::{Ui, vec2};
 use needle_core::Kind;
 use needle_library::Library;
 
-use crate::app::{App, grouped};
+use crate::app::{App, Match, grouped};
 use crate::stage::Change;
 use crate::theme::LAMP;
 use crate::view::{Column, Filter};
@@ -23,6 +23,7 @@ pub struct Page {
     pub filter: Filter,
     pub sort: (Column, bool),
     pub like: Option<u32>,
+    pub matched: Option<Match>,
     pub rows: Vec<u32>,
     pub names: Vec<u32>,
     pub selected: Option<u32>,
@@ -41,6 +42,7 @@ impl Page {
             filter: Filter::default(),
             sort: (Column::Name, false),
             like: None,
+            matched: None,
             rows: Vec::new(),
             names: Vec::new(),
             selected: None,
@@ -62,6 +64,7 @@ impl App {
         swap(&mut self.filter, &mut a.filter);
         swap(&mut self.sort, &mut a.sort);
         swap(&mut self.like, &mut a.like);
+        swap(&mut self.matched, &mut a.matched);
         swap(&mut self.rows, &mut a.rows);
         swap(&mut self.names, &mut a.names);
         swap(&mut self.selected, &mut a.selected);

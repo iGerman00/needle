@@ -21,6 +21,7 @@ use crate::settings::{self, Effort, Settings};
 use crate::card::Cover;
 use crate::genie::Genie;
 use crate::glyphs::Glyphs;
+use crate::litter::Litter;
 use crate::deck::{self, Record, Turntable};
 use crate::stage::{self, Change, Ghost};
 use crate::theme::{self, *};
@@ -34,6 +35,15 @@ const FOOT: f32 = 30.0;
 const GAP: f32 = 12.0;
 /// Height of the strip along the bottom of the small window.
 const BAR: f32 = 74.0;
+
+/// A list made to match one sound.
+pub struct Match {
+    id: u32,
+    /// The filter that finds sounds to mix, or none when sorted by likeness.
+    to: Option<Filter>,
+    was: Filter,
+    sort: (Column, bool),
+}
 
 pub struct App {
     pub lib: Library,
@@ -95,8 +105,12 @@ pub struct App {
     held: bool,
     /// Folder numbers that are really files added on their own.
     pub singles: BTreeSet<usize>,
+    /// The match on show, and the list to go back to.
+    pub matched: Option<Match>,
     pub genie: Genie,
     pub glyphs: Glyphs,
+    /// Cards torn off and thrown away.
+    pub litter: Litter,
     pub table: Turntable,
     /// The one on an empty page.
     idle_table: Turntable,
@@ -196,8 +210,10 @@ impl App {
             choice: None,
             held: false,
             singles: BTreeSet::new(),
+            matched: None,
             genie: Genie::default(),
             glyphs: Glyphs::default(),
+            litter: Litter::default(),
             table: Turntable::default(),
             idle_table: Turntable::default(),
             cover: Cover::default(),
@@ -383,8 +399,11 @@ impl App {
         }
     }
 
-    /// Narrow the list to sounds that sit well with this one.
+    /// Narrow the list to sounds that sit well with this one, or undo that.
     pub fn goes_with(&mut self, id: u32) {
+        if self.mixing(id) {
+            return self.unmatch();
+        }
         let Some(e) = self.entry(id) else { return };
         let Some(a) = e.status.ready() else { return };
         let r = self.reading();
@@ -395,17 +414,44 @@ impl App {
             return;
         }
         let (root, single) = (self.filter.root, self.filter.single);
-        self.filter = Filter { key, tempo, root, single, ..Default::default() };
+        let filter = Filter { key, tempo, root, single, ..Default::default() };
+        self.start_match(Match { id, to: Some(filter.clone()), was: self.filter.clone(), sort: self.sort });
+        self.filter = filter;
         self.sort = (Column::Name, false);
         self.like = None;
         self.refilter();
     }
 
+    /// Sort everything by likeness to this one, or undo that.
     pub fn find_similar(&mut self, id: u32) {
+        if self.like == Some(id) {
+            return self.unmatch();
+        }
+        self.start_match(Match { id, to: None, was: self.filter.clone(), sort: self.sort });
         let (root, single) = (self.filter.root, self.filter.single);
         self.filter = Filter { root, single, ..Default::default() };
         self.like = Some(id);
         self.sort = (Column::Likeness, false);
+        self.refilter();
+    }
+
+    /// Whether the list still shows what goes with this sound.
+    pub fn mixing(&self, id: u32) -> bool {
+        self.matched.as_ref().is_some_and(|m| m.id == id && m.to.as_ref() == Some(&self.filter))
+    }
+
+    /// From one match to the next, the way back stays the list before the first.
+    fn start_match(&mut self, new: Match) {
+        let chained = self.like.is_some() || self.matched.as_ref().is_some_and(|m| m.to.as_ref() == Some(&self.filter));
+        self.matched = Some(match self.matched.take() {
+            Some(old) if chained => Match { was: old.was, sort: old.sort, ..new },
+            _ => new,
+        });
+    }
+
+    fn unmatch(&mut self) {
+        self.like = None;
+        (self.filter, self.sort) = self.matched.take().map_or((Filter::default(), (Column::Name, false)), |m| (m.was, m.sort));
         self.refilter();
     }
 
@@ -535,6 +581,7 @@ impl App {
         self.selected = None;
         self.picked.clear();
         self.like = None;
+        self.matched = None;
         if self.sort.0 == Column::Likeness {
             self.sort = (Column::Name, false);
         }
@@ -684,6 +731,7 @@ impl App {
 
     fn clear_filters(&mut self) {
         self.filter = Filter::default();
+        self.matched = None;
         if self.like.take().is_some() || self.sort.0 == Column::Likeness {
             self.sort = (Column::Name, false);
         }
@@ -849,6 +897,7 @@ impl App {
                 }
             }
         });
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(RichText::new(self.settings.effort.meaning()).color(QUIET).size(12.5)));
         ui.separator();
         if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.trust_labels, "Trust names and tags").on_hover_text("Takes “Lead 04 128 BPM F#m”, or a key and tempo written in the file, at its word. Needle still listens, and marks sounds that disagree.").changed() {
             self.dirty = true;
@@ -1327,6 +1376,7 @@ impl eframe::App for App {
             p.text(list.center(), Align2::CENTER_CENTER, if self.settings.checking { "Drop to check" } else { "Drop to add" }, body(22.0), LEGEND.gamma_multiply(t));
         }
 
+        self.litter.tend(ctx, &self.motion);
         if self.motion.moving() {
             ctx.request_repaint();
         }

@@ -42,7 +42,7 @@ impl Cover {
             // Skipping through a list waits for the current one rather than piling up.
             let Ok(got) = rx.try_recv() else { return };
             self.coming = None;
-            self.texture = got.map(|i| ctx.load_texture("cover", i, TextureOptions::LINEAR));
+            self.texture = got.map(|i| ctx.load_texture("cover", i, TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))));
         }
         if self.path.as_deref() == path {
             return;
@@ -102,6 +102,7 @@ impl App {
         let mouth = Rect::from_min_max(pos2(area.left() - 4.0, slot.center().y), area.max + vec2(4.0, 6.0));
         let p = &ui.painter().with_clip_rect(mouth.intersect(ui.clip_rect()));
         let card = Rect::from_min_size(pos2(area.left() + 6.0, slot.center().y - (1.0 - out) * (height + 4.0)), vec2(width - 12.0, height + 4.0));
+        let drawn = p.add(Shape::Noop);
         p.add(egui::Shadow { offset: [0, 3], blur: 8, spread: 0, color: dark(120) }.as_shape(card, CornerRadius::same(2)));
         let paper = mix(PAPER, Color32::WHITE, 0.28);
         p.rect_filled(card, 2, paper);
@@ -154,6 +155,7 @@ impl App {
             p.add(Shape::convex_polygon(vec![spot.left_top(), spot.right_top(), pos2(spot.right(), spot.top() + art * 0.3), pos2(spot.left(), spot.top() + art * 0.62)], light(30), Stroke::NONE));
             p.rect_stroke(spot.expand(2.0), 1, Stroke::new(0.8, dark(70)), egui::StrokeKind::Outside);
         }
+        self.litter.keep(p, drawn, path, card, self.cover.of(path).cloned(), out);
         if let Some(text) = find {
             self.filter.text = text;
             self.refilter();

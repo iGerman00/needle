@@ -23,6 +23,14 @@ impl Effort {
         }
     }
 
+    pub fn meaning(self) -> String {
+        match (self, self.threads()) {
+            (Self::Gentle, _) => "Listens to one sound at a time. For working in other programs meanwhile.".into(),
+            (Self::Balanced, n) => format!("Listens to {n} at a time and leaves the rest of the processor free."),
+            (Self::Everything, n) => format!("Listens to {n} at a time, on the whole processor. Quickest, but other audio may stutter."),
+        }
+    }
+
     pub fn threads(self) -> usize {
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         match self {

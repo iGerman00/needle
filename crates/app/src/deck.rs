@@ -88,14 +88,22 @@ impl Turntable {
 
 /// The middle of a square picture, turned and cut round.
 fn disc(p: &Painter, texture: TextureId, c: Pos2, r: f32, angle: f32, color: Color32) {
+    // Only the picture turns. Were the outline to turn with it, its corners would
+    // shimmer against the pixels.
+    const SIDES: u32 = 96;
     let mut m = Mesh::with_texture(texture);
     m.vertices.push(Vertex { pos: c, uv: pos2(0.5, 0.5), color });
-    for i in 0..=48u32 {
-        let a = i as f32 / 48.0 * TAU;
-        let uv = pos2(0.5 + 0.5 * a.cos(), 0.5 + 0.5 * a.sin());
-        m.vertices.push(Vertex { pos: c + r * vec2((a + angle).cos(), (a + angle).sin()), uv, color });
+    for i in 0..=SIDES {
+        let a = i as f32 / SIDES as f32 * TAU;
+        let uv = pos2(0.5 + 0.5 * (a - angle).cos(), 0.5 + 0.5 * (a - angle).sin());
+        let out = vec2(a.cos(), a.sin());
+        m.vertices.push(Vertex { pos: c + (r - 0.5) * out, uv, color });
+        m.vertices.push(Vertex { pos: c + (r + 0.5) * out, uv, color: Color32::TRANSPARENT });
         if i > 0 {
-            m.add_triangle(0, i, i + 1);
+            let n = 2 * i + 1;
+            m.add_triangle(0, n - 2, n);
+            m.add_triangle(n - 2, n - 1, n);
+            m.add_triangle(n - 1, n, n + 1);
         }
     }
     p.add(Shape::mesh(m));

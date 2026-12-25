@@ -131,7 +131,8 @@ impl App {
             if let Some(id) = id {
                 ui.horizontal(|ui| {
                     let half = vec2((width - 8.0) / 2.0, 30.0);
-                    if widgets::lamp_button(ui, &mut self.motion, half, "Goes with this", false, LAMP).on_hover_text("List sounds in keys that mix, within 6% of this tempo").clicked() {
+                    let mixing = self.mixing(id);
+                    if widgets::lamp_button(ui, &mut self.motion, half, "Goes with this", mixing, LAMP).on_hover_text("List sounds in keys that mix, within 6% of this tempo").clicked() {
                         self.goes_with(id);
                     }
                     if widgets::lamp_button(ui, &mut self.motion, half, "Similar sounds", self.like == Some(id), LAMP).on_hover_text("Sort everything by how close it sounds").clicked() {
@@ -215,6 +216,17 @@ impl App {
     fn guess(&self, a: &Analysis) -> Option<Guess> {
         let wanted = self.settings.guess || self.current().is_some_and(|c| self.guessed.contains(&c.0.path));
         a.guess(self.settings.trust_labels).filter(|_| wanted)
+    }
+
+    /// Back to no key. Where every unclear key is guessed, the sound is marked instead.
+    fn drop_guess(&mut self) {
+        let Some(path) = self.current().map(|c| c.0.path.clone()) else { return };
+        self.guessed.remove(&path);
+        if self.settings.guess
+            && let Some(id) = self.selected
+        {
+            self.correct(id, |a| Fix { keyless: true, ..a.fix });
+        }
     }
 
     /// Everything that matters, in one row, for the small window.
@@ -314,6 +326,7 @@ impl App {
             (Some((k, _)), _) => (k.show(notation), if notation == Notation::Camelot || notation == Notation::OpenKey { k.long_name(notation) } else { k.show(Notation::Camelot) }),
             (None, Some((n, _))) => (note_name(n, notation).to_string(), "root note".into()),
             _ if let Some(g) = guess => (g.show(notation), if g.key().is_some() { "nearest key".into() } else { "nearest note".into() }),
+            _ if analysis.is_some_and(|a| a.fix.keyless) => ("–".into(), "no key".into()),
             _ => ("–".into(), if analysis.is_some() { "no clear key".into() } else { "key".into() }),
         };
         clip.text(pos2(x, area.top() + 26.0), Align2::LEFT_CENTER, big, legend(34.0), if guess.is_some() { QUIET } else { LEGEND });
@@ -327,9 +340,17 @@ impl App {
                 Some(Source::Tag) => ("from tag".into(), QUIET),
                 Some(Source::You) => ("set by you".into(), QUIET),
                 Some(Source::Audio) => (sureness(heard.map(|h| h.confidence).or(a.heard_note.map(|h| h.confidence))).into(), QUIET),
+                None if a.fix.keyless => ("set by you".into(), QUIET),
                 None => (guess.map_or(String::new(), |g| if g.confidence() >= 0.3 { "rough guess" } else { "long shot" }.into()), QUIET),
             };
-            clip.text(pos2(x, area.top() + 72.0), Align2::LEFT_CENTER, text, legend(12.5), ink);
+            let written = clip.text(pos2(x, area.top() + 72.0), Align2::LEFT_CENTER, text, legend(12.5), ink);
+            if guess.is_some() {
+                let spot = Rect::from_center_size(pos2(written.right() + 18.0, area.top() + 72.0), vec2(22.0, 20.0));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(spot));
+                if widgets::icon_button(&mut ui, &mut self.motion, spot.size(), "Drop the guess", false, LAMP, icons::cross).on_hover_text("Drop the guess and leave it without a key").clicked() {
+                    self.drop_guess();
+                }
+            }
         }
 
         if offer.is_some() && guess.is_none() {

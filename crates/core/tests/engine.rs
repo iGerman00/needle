@@ -239,4 +239,8 @@ fn a_guess_stands_in_only_where_nothing_is_clear() {
     a.heard_key = None;
     a.heard_note = None;
     assert!(a.guess(false).unwrap().show(needle_core::Notation::Sharps).ends_with('?'));
+    a.fix.keyless = true;
+    assert!(a.guess(false).is_none(), "marked as having no key");
+    a.fix.key = Some(a.key_ranks[0].value);
+    assert!(a.key(false).is_some(), "a key set later wins");
 }

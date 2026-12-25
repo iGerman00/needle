@@ -117,7 +117,11 @@ impl App {
                     });
                 }
             }
-            self.undo(ui, id, 268.0, a.fix.key.is_some() || a.fix.note.is_some(), |f| (f.key, f.note) = (None, None));
+            let keyless = a.fix.keyless && a.fix.key.is_none() && a.fix.note.is_none();
+            if widgets::lamp_button(ui, &mut self.motion, vec2(268.0, 28.0), "No key", keyless, LAMP).on_hover_text("Leave it without a key, and do not guess one").clicked() {
+                self.correct(id, |a| Fix { key: None, note: None, keyless: !keyless, ..a.fix });
+            }
+            self.undo(ui, id, 268.0, a.fix.key.is_some() || a.fix.note.is_some() || a.fix.keyless, |f| (f.key, f.note, f.keyless) = (None, None, false));
         });
         self.genie.pop(&mut self.motion, r, shown);
     }
@@ -168,6 +172,7 @@ impl App {
         let shown = menu(r, |ui| {
             ui.set_width(270.0);
             self.heading(ui, id, "type");
+            ui.label(egui::RichText::new("Used as").color(QUIET));
             ui.horizontal(|ui| {
                 for f in Form::ALL {
                     if widgets::lamp_button(ui, &mut self.motion, vec2(86.0, 28.0), f.label(), a.form() == f, LAMP).clicked() {
@@ -175,6 +180,9 @@ impl App {
                     }
                 }
             });
+            ui.add_space(4.0);
+            ui.separator();
+            ui.label(egui::RichText::new("Sounds like").color(QUIET));
             let now = a.kind(self.settings.trust_labels).0;
             egui::Grid::new("kinds").spacing(vec2(6.0, 6.0)).show(ui, |ui| {
                 for (i, k) in Kind::ALL.into_iter().enumerate() {

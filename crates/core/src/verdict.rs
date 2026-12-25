@@ -119,6 +119,9 @@ pub struct Fix {
     /// Root note, for one-shots.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<u8>,
+    /// Has no key and should not be given one, not even as a guess.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keyless: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<Kind>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -243,7 +246,7 @@ impl Analysis {
             return Some((k, Source::You));
         }
         // A note set by hand replaces a guessed key.
-        if self.fix.note.is_some() || self.kind(trust_labels).0.is_drum() {
+        if self.fix.note.is_some() || self.fix.keyless || self.kind(trust_labels).0.is_drum() {
             return None;
         }
         if trust_labels {
@@ -268,7 +271,7 @@ impl Analysis {
         if let Some(n) = self.fix.note {
             return Some((n, Source::You));
         }
-        if self.form() != Form::OneShot {
+        if self.fix.keyless || self.form() != Form::OneShot {
             return None;
         }
         if trust_labels && let Some(r) = self.hint.root {
@@ -279,7 +282,7 @@ impl Analysis {
 
     /// What to offer when [`Self::key`] and [`Self::note`] have no answer.
     pub fn guess(&self, trust_labels: bool) -> Option<Guess> {
-        if self.key(trust_labels).is_some() || self.note(trust_labels).is_some() {
+        if self.fix.keyless || self.key(trust_labels).is_some() || self.note(trust_labels).is_some() {
             return None;
         }
         if self.form() == Form::OneShot {
@@ -298,7 +301,7 @@ impl Analysis {
 
     pub fn key_conflict(&self) -> bool {
         let (Some(label), Some(d)) = (self.hint.key().or(self.tag_key), self.heard_key) else { return false };
-        self.fix.key.is_none() && self.fix.note.is_none() && d.confidence > 0.8 && !label.mixes_with(d.value) && label.tonic != d.value.tonic
+        self.fix.key.is_none() && self.fix.note.is_none() && !self.fix.keyless && d.confidence > 0.8 && !label.mixes_with(d.value) && label.tonic != d.value.tonic
     }
 
     /// 0..=1, one meaning indistinguishable to the type model.

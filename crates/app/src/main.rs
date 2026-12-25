@@ -8,6 +8,7 @@ mod desktop;
 mod genie;
 mod glyphs;
 mod list;
+mod litter;
 mod motion;
 mod page;
 mod player;

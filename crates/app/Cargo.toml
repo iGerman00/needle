@@ -12,6 +12,7 @@ needle-library.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit"] }
+epaint = { version = "0.38", default-features = false, features = ["color_fonts"] }
 cpal = "0.18"
 rfd = "0.18"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }

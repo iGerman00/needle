@@ -60,7 +60,7 @@ Results are a cache, so a folder is only analysed once, and deleting the file co
 
 No detector is always right. Needle shows how sure it is ("certain", "likely", "best guess"), and leaves a value out when the audio does not support one.
 
-Where no key is clear, press **Guess** to see the nearest one with a question mark, or turn on **Guess unclear keys** in Settings to see them everywhere. Clicking the key lists the three closest, and picking one sets it. Take guesses as a starting point: in a spot check of 67 unclear loops, "rough guess" was right for 10 of 16 and "long shot" for 10 of 51. Filters and **Goes with this** ignore guesses.
+Where no key is clear, press **Guess** to see the nearest one with a question mark, or turn on **Guess unclear keys** in Settings to see them everywhere. Clicking the key lists the three closest, and picking one sets it. The × beside a guess drops it, and **No key** in the same panel marks a sound as having none, so it is never guessed again. Take guesses as a starting point: in a spot check of 67 unclear loops, "rough guess" was right for 10 of 16 and "long shot" for 10 of 51. Filters and **Goes with this** ignore guesses.
 
 Loops and one-shots were scored on whole sample packs the models never saw, using the tempo and key in the file names as the reference. Some of those labels are themselves wrong.
 

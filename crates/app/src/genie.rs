@@ -12,15 +12,20 @@ use eframe::egui::{
 use crate::motion::{Feel, Motion};
 
 const POUR: Feel = Feel(11.5, 1.0);
-/// Pieces no longer than this along the funnel bend smoothly.
-const PIECE: f32 = 9.0;
-
-/// The popup on show, or on its way back.
+/// Popups on show, and those on their way back.
 #[derive(Default)]
 pub struct Genie {
-    owner: Option<Id>,
+    out: Vec<Popup>,
+}
+
+struct Popup {
+    owner: Id,
+    funnel: Funnel,
+    /// Kept as last drawn, since closing leaves nothing to draw from.
     shapes: Vec<ClippedShape>,
-    funnel: Option<Funnel>,
+    /// The same as triangles, made once when it starts to close.
+    sheet: Option<Vec<Mesh>>,
+    seen: u64,
 }
 
 impl Genie {
@@ -28,15 +33,24 @@ impl Genie {
     pub fn pop<R>(&mut self, m: &mut Motion, button: &Response, shown: Option<InnerResponse<R>>) {
         let ctx = &button.ctx;
         let key = ("genie", button.id);
+        let now = ctx.cumulative_frame_nr();
+        // A popup whose button left the window has nowhere to go back to.
+        self.out.retain(|p| now - p.seen <= 2);
+        let known = self.out.iter().position(|p| p.owner == button.id);
         if let Some(shown) = shown {
             let layer = shown.response.layer_id;
-            self.owner = Some(button.id);
-            self.funnel = Some(Funnel::new(shown.response.rect, button.rect));
-            // Kept as it is now, since closing leaves nothing to draw from.
-            self.shapes = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
+            let shapes = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
+            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, button.rect), shapes, sheet: None, seen: now };
+            let i = known.unwrap_or_else(|| {
+                m.forget(key);
+                self.out.len()
+            });
+            if i < self.out.len() { self.out[i] = popup } else { self.out.push(popup) }
             let out = m.from(key, 0.0, 1.0, POUR);
-            if out < 1.0 {
-                let bent = self.bend(ctx, 1.0 - out);
+            // The end of the spring is too slow to see.
+            if out < 0.996 {
+                let popup = &self.out[i];
+                let bent = popup.funnel.bend(popup.funnel.cut(ctx, &popup.shapes), 1.0 - out);
                 ctx.graphics_mut(|g| {
                     let list = g.entry(layer);
                     for i in 0..list.next_idx().0 {
@@ -45,50 +59,29 @@ impl Genie {
                     list.extend(Rect::EVERYTHING, bent);
                 });
             }
-        } else if self.owner == Some(button.id) {
+        } else if let Some(i) = known {
             let out = m.to(key, 0.0, POUR);
             if out < 0.015 {
-                *self = Self::default();
+                self.out.remove(i);
                 ctx.request_repaint();
                 return;
             }
-            let layer = LayerId::new(Order::Foreground, Id::unique("genie"));
-            ctx.layer_painter(layer).extend(self.bend(ctx, 1.0 - out));
+            let popup = &mut self.out[i];
+            popup.seen = now;
+            let sheet = popup.sheet.get_or_insert_with(|| popup.funnel.cut(ctx, &popup.shapes)).clone();
+            let layer = LayerId::new(Order::Foreground, Id::unique(key));
+            ctx.layer_painter(layer).extend(popup.funnel.bend(sheet, 1.0 - out));
         }
-    }
-
-    fn bend(&self, ctx: &egui::Context, gone: f32) -> Vec<Shape> {
-        let Some(funnel) = &self.funnel else { return Vec::new() };
-        let mut out = Vec::new();
-        for part in ctx.tessellate(self.shapes.clone(), ctx.pixels_per_point()) {
-            let Primitive::Mesh(mesh) = part.primitive else { continue };
-            let mut bent = Mesh::with_texture(mesh.texture_id);
-            for t in mesh.indices.as_chunks::<3>().0 {
-                let corners = t.map(|i| mesh.vertices[i as usize]);
-                if corners.iter().all(|v| part.clip_rect.contains(v.pos)) {
-                    funnel.add(&mut bent, corners, gone);
-                } else {
-                    let cut = clip(&corners, part.clip_rect);
-                    for i in 2..cut.len() {
-                        funnel.add(&mut bent, [cut[0], cut[i - 1], cut[i]], gone);
-                    }
-                }
-            }
-            if !bent.is_empty() {
-                out.push(Shape::mesh(bent));
-            }
-        }
-        out
     }
 }
 
-fn between(a: Vertex, b: Vertex, t: f32) -> Vertex {
+pub fn between(a: Vertex, b: Vertex, t: f32) -> Vertex {
     Vertex { pos: a.pos.lerp(b.pos, t), uv: a.uv.lerp(b.uv, t), color: a.color.lerp_to_gamma(b.color, t) }
 }
 
 /// The part of a triangle inside `rect`. Clip rectangles cannot bend, so what they
 /// hide has to be cut away first.
-fn clip(corners: &[Vertex; 3], rect: Rect) -> Vec<Vertex> {
+pub fn clip(corners: &[Vertex; 3], rect: Rect) -> Vec<Vertex> {
     let mut shape = corners.to_vec();
     let sides: [&dyn Fn(Pos2) -> f32; 4] = [&|p| p.x - rect.left(), &|p| rect.right() - p.x, &|p| p.y - rect.top(), &|p| rect.bottom() - p.y];
     for inside in sides {
@@ -157,29 +150,81 @@ impl Funnel {
         if self.sideways { pos2(along, across) } else { pos2(across, along) }
     }
 
-    /// Split into pieces short enough to bend. Every edge is halved by the same rule,
-    /// so neighbouring triangles still meet.
-    fn add(&self, mesh: &mut Mesh, corners: [Vertex; 3], gone: f32) {
-        let mut todo = vec![corners];
-        while let Some([a, b, c]) = todo.pop() {
-            let span = |p: Vertex, q: Vertex| (self.along(p.pos) - self.along(q.pos)).abs();
-            let (ab, bc, ca) = (span(a, b), span(b, c), span(c, a));
-            let most = ab.max(bc).max(ca);
-            if most <= PIECE || !most.is_finite() {
-                let first = mesh.vertices.len() as u32;
-                mesh.vertices.extend([a, b, c].map(|v| Vertex { pos: self.place(v.pos, gone), ..v }));
-                mesh.indices.extend([first, first + 1, first + 2]);
-            } else if most == ab {
-                let m = between(a, b, 0.5);
-                todo.extend([[a, m, c], [m, b, c]]);
-            } else if most == bc {
-                let m = between(b, c, 0.5);
-                todo.extend([[a, b, m], [a, m, c]]);
-            } else {
-                let m = between(c, a, 0.5);
-                todo.extend([[a, b, m], [m, b, c]]);
+    /// Turn a popup into triangles short enough along the funnel to bend.
+    fn cut(&self, ctx: &egui::Context, shapes: &[ClippedShape]) -> Vec<Mesh> {
+        // Straight pieces of a curve this steep stay within a pixel of it.
+        let pull = (self.wide.0 - self.mouth.0).abs().max((self.wide.1 - self.mouth.1).abs()).max(1.0);
+        let piece = (self.length * (1.0 / pull).sqrt()).max(8.0);
+        let mut out = Vec::new();
+        for part in ctx.tessellate(shapes.to_vec(), ctx.pixels_per_point()) {
+            let Primitive::Mesh(mesh) = part.primitive else { continue };
+            let mut flat = Mesh { indices: Vec::with_capacity(mesh.indices.len() * 2), vertices: mesh.vertices, texture_id: mesh.texture_id };
+            for &t in mesh.indices.as_chunks::<3>().0 {
+                let corners = t.map(|i| flat.vertices[i as usize]);
+                if corners.iter().all(|v| part.clip_rect.contains(v.pos)) {
+                    self.split(&mut flat, t, piece);
+                } else {
+                    let kept = clip(&corners, part.clip_rect);
+                    let first = flat.vertices.len() as u32;
+                    flat.vertices.extend(&kept);
+                    for i in 2..kept.len() as u32 {
+                        self.split(&mut flat, [first, first + i - 1, first + i], piece);
+                    }
+                }
+            }
+            if !flat.indices.is_empty() {
+                out.push(flat);
             }
         }
+        out
+    }
+
+    /// Slice a triangle at every multiple of `piece`. Neighbours are cut at the same
+    /// places, so they still meet.
+    fn split(&self, mesh: &mut Mesh, mut t: [u32; 3], piece: f32) {
+        let at = |mesh: &Mesh, i: u32| self.along(mesh.vertices[i as usize].pos) / piece;
+        t.sort_by(|a, b| at(mesh, *a).total_cmp(&at(mesh, *b)));
+        let [low, middle, high] = t.map(|i| at(mesh, i));
+        if !(high - low).is_finite() || high.ceil() - low.floor() <= 1.0 {
+            mesh.indices.extend(t);
+            return;
+        }
+        // Two chains climb from the lowest corner to the highest: one past the middle
+        // corner, one straight.
+        let add = |mesh: &mut Mesh, a: u32, b: u32, t: f32| {
+            mesh.vertices.push(between(mesh.vertices[a as usize], mesh.vertices[b as usize], t));
+            mesh.vertices.len() as u32 - 1
+        };
+        let mut last = (t[0], t[0]);
+        let mut passed = false;
+        let quad = |mesh: &mut Mesh, last: &mut (u32, u32), next: (u32, u32)| {
+            mesh.indices.extend([last.0, last.1, next.0, next.0, last.1, next.1]);
+            *last = next;
+        };
+        let mut cut = low.floor() + 1.0;
+        while cut < high {
+            if !passed && middle <= cut {
+                passed = true;
+                let straight = add(mesh, t[0], t[2], (middle - low) / (high - low));
+                quad(mesh, &mut last, (t[1], straight));
+            }
+            let bent = if passed { add(mesh, t[1], t[2], (cut - middle) / (high - middle)) } else { add(mesh, t[0], t[1], (cut - low) / (middle - low)) };
+            let straight = add(mesh, t[0], t[2], (cut - low) / (high - low));
+            quad(mesh, &mut last, (bent, straight));
+            cut += 1.0;
+        }
+        if !passed {
+            let straight = add(mesh, t[0], t[2], (middle - low) / (high - low));
+            quad(mesh, &mut last, (t[1], straight));
+        }
+        mesh.indices.extend([last.0, last.1, t[2]]);
+    }
+
+    fn bend(&self, mut sheet: Vec<Mesh>, gone: f32) -> impl Iterator<Item = Shape> {
+        for v in sheet.iter_mut().flat_map(|m| &mut m.vertices) {
+            v.pos = self.place(v.pos, gone);
+        }
+        sheet.into_iter().map(Shape::mesh)
     }
 }
 
@@ -196,6 +241,26 @@ mod tests {
             for p in [popup.min, popup.max, popup.center(), popup.right_top()] {
                 assert!(f.place(p, 0.0).distance(p) < 0.01, "{popup:?}");
                 assert!(button.expand(0.5).contains(f.place(p, 1.0)), "{popup:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn slicing_keeps_every_triangle_whole() {
+        let f = Funnel::new(Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)), Rect::from_min_max(pos2(80.0, -30.0), pos2(120.0, -6.0)));
+        let v = |x: f32, y: f32| Vertex { pos: pos2(x, y), uv: pos2(0.0, 0.0), color: egui::Color32::WHITE };
+        for corners in [[v(0.0, 0.0), v(200.0, 90.0), v(20.0, 200.0)], [v(0.0, 50.0), v(100.0, 50.0), v(0.0, 180.0)], [v(0.0, 0.0), v(100.0, 60.0), v(0.0, 60.0)], [v(5.0, 7.0), v(9.0, 7.0), v(9.0, 9.0)]] {
+            let mut m = Mesh { indices: Vec::new(), vertices: corners.to_vec(), texture_id: Default::default() };
+            f.split(&mut m, [0, 1, 2], 14.0);
+            let area = |t: &[u32]| {
+                let [a, b, c] = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos);
+                ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0
+            };
+            let sum: f32 = m.indices.chunks(3).map(area).sum();
+            assert!((sum - area(&[0, 1, 2])).abs() < 0.5, "{sum}");
+            for t in m.indices.chunks(3) {
+                let at = [0, 1, 2].map(|i| f.along(m.vertices[t[i] as usize].pos));
+                assert!(at.iter().copied().fold(f32::MIN, f32::max) - at.iter().copied().fold(f32::MAX, f32::min) <= 14.01);
             }
         }
     }
