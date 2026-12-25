@@ -102,14 +102,15 @@
     wake();
   }
 
-  // Ten switches in two and a half seconds is more than the machine can take.
+  // Seven clicks in three and a half seconds, anywhere on it, is more than the machine can take.
   const JAM = ["PAPER JAM", "you", "slow down!!", "Percussive maintenance"];
-  let jam = 0, spew = 0, rattle = 0, switches = [], spun = [0, 0, 0, 0];
+  let jam = 0, spew = 0, rattle = 0, clicks = [], spun = [0, 0, 0, 0];
   function strain() {
     const now = performance.now();
-    switches = [...switches.filter((t) => now - t < 2500), now];
-    if (switches.length < 10 || still.matches) return;
-    switches = [];
+    clicks = [...clicks.filter((t) => now - t < 3500), now];
+    if (clicks.length < 7 || still.matches) return;
+    clicks = [];
+    play(true);
     jam = 3.4;
     spew = 0;
     toss();
@@ -580,12 +581,16 @@
   $("bin").addEventListener("click", burst);
   $("bin").addEventListener("pointerenter", () => { knock(0.9, 0); wake(); });
   rows.forEach((row, i) => row.addEventListener("click", () => {
-    if (jam) return cough();
     if (i === at) return play(!playing);
     show(i);
     play(true);
-    strain();
   }));
+  box.addEventListener("click", strain);
+  box.addEventListener("click", (e) => {
+    if (!jam) return;
+    e.stopPropagation();
+    cough();
+  }, true);
 
   function play(on) {
     playing = on;
