@@ -28,3 +28,5 @@ To add a measurement, compute it in `Engine::describe`, carry it through `Eviden
 ## Releasing
 
 The website links to the newest GitHub release, which needs files with exactly these names: `Needle-windows-x64.zip`, `Needle-macos.dmg` and `Needle-linux-x64.tar.gz`.
+
+`packaging/dmg.py` builds the macOS one from `Needle.app`, on any system, with the backdrop and icon places people see when they open it.
