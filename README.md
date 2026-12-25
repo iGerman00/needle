@@ -12,7 +12,9 @@ It is one small native program for Windows, macOS and Linux. It runs offline, ha
 - **Loudness** (LUFS), true peak, stereo width, tuning offset
 - **Character**: energy, dance, mood, brightness, punch, tonality
 
-If a name already says "Bass Loop 128 BPM F#m", Needle uses that. It still listens, and tells you when the key or tempo clearly disagrees. You can turn this off in Settings.
+If a name already says "Bass Loop 128 BPM F#m", Needle uses that. It still listens, and tells you when the key or tempo clearly disagrees. The same goes for a key and tempo written inside the file. You can turn this off with **Trust names and tags** in Settings.
+
+**Tags** are read from ID3, Vorbis comments, MP4, APE and RIFF INFO, also where they sit inside a WAV or AIFF. Title, artist, album, genre, year, label, composer, comment and cover appear on a card at the bottom of the right-hand panel. Click an artist, album, genre or label to find everything that shares it; the search box looks through tags too. Tempo is also taken from ACID loop chunks, where whole bars at that tempo fit the length of the file.
 
 ## Using it
 
@@ -58,6 +60,8 @@ Results are a cache, so a folder is only analysed once, and deleting the file co
 
 No detector is always right. Needle shows how sure it is ("certain", "likely", "best guess"), and leaves a value out when the audio does not support one.
 
+Where no key is clear, press **Guess** to see the nearest one with a question mark, or turn on **Guess unclear keys** in Settings to see them everywhere. Clicking the key lists the three closest, and picking one sets it. Take guesses as a starting point: in a spot check of 67 unclear loops, "rough guess" was right for 10 of 16 and "long shot" for 10 of 51. Filters and **Goes with this** ignore guesses.
+
 Loops and one-shots were scored on whole sample packs the models never saw, using the tempo and key in the file names as the reference. Some of those labels are themselves wrong.
 
 | Test | Result |
@@ -77,6 +81,7 @@ The song references are commonly published values, listed in [training/songs_ref
 ```
 needle-cli ~/Samples                     # table
 needle-cli --csv ~/Samples > list.csv    # spreadsheet
+needle-cli --guess ~/Samples             # "Am?" where no key is clear
 needle-cli --json --audio-only loop.wav  # ignore what the name says
 ```
 

@@ -16,6 +16,7 @@ pub mod meter;
 pub mod model;
 pub mod names;
 pub mod rhythm;
+pub mod tags;
 pub mod timbre;
 pub mod tonal;
 mod verdict;
@@ -28,7 +29,8 @@ pub use key::{Key, Mode, Notation};
 pub use meter::Levels;
 pub use names::NameHint;
 pub use timbre::Character;
-pub use verdict::{Analysis, Detected, Fix, Form, Kind, PRINT, Source, THUMB};
+pub use tags::Tags;
+pub use verdict::{Analysis, Detected, Fix, Form, Guess, Kind, PRINT, Source, THUMB};
 
 /// Longest stretch of one file that is analysed.
 pub const MAX_SECONDS: f64 = 15.0 * 60.0;
@@ -104,7 +106,7 @@ impl Engine {
         let mut resampler: Option<dsp::Resampler> = None;
         let mut mono = Vec::new();
         let mut half = Vec::new();
-        let stream = decode::decode(path, MAX_SECONDS, |x, channels, rate| {
+        let mut stream = decode::decode(path, MAX_SECONDS, |x, channels, rate| {
             mono.clear();
             meter.get_or_insert_with(|| meter::Meter::new(rate, channels)).push(x, channels, &mut mono);
             resampler
@@ -112,6 +114,9 @@ impl Engine {
                 .push(&mono, &mut half);
             true
         })?;
+        let mut tags = tags::read(path);
+        tags.fill(std::mem::take(&mut stream.tags));
+        stream.tags = tags;
         if let Some(r) = resampler.as_mut() {
             r.finish(&mut half);
         }

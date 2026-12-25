@@ -17,7 +17,7 @@ rfd = "0.18"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 opener = { version = "0.8", features = ["reveal"] }
 dirs = "6"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 raw-window-handle = "0.6"
 global-hotkey = "0.7"

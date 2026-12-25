@@ -6,7 +6,8 @@ use needle_core::{Form, Kind, Mode};
 use needle_library::Status;
 
 use crate::app::{App, clock, show_bpm};
-use crate::motion::{QUICK, SMOOTH};
+use crate::stage::{Change, shift};
+use crate::motion::{FLYING, QUICK, SMOOTH};
 use crate::theme::*;
 use crate::view::Column;
 use crate::widgets::{self, icons};
@@ -66,6 +67,7 @@ impl App {
         let total = self.rows.len();
         let place = self.selected.and_then(|s| self.rows.iter().position(|r| *r == s));
 
+        let painted = ui.painter().add(egui::Shape::Noop);
         egui::ScrollArea::vertical().id_salt("list").auto_shrink(false).show_viewport(&mut ui, |ui, view| {
             ui.set_height(total as f32 * ROW + 6.0);
             let origin = ui.min_rect().min;
@@ -81,6 +83,7 @@ impl App {
                 let r = Rect::from_min_size(pos2(origin.x, origin.y + y * ROW), vec2(ui.available_width(), ROW)).shrink2(vec2(4.0, 1.0));
                 let p = ui.painter();
                 p.rect_filled(r, 4, mix(WELL, LAMP, 0.17));
+                gradient(p, Rect::from_min_max(r.min + vec2(3.0, 1.0), pos2(r.right() - 3.0, r.center().y)), light(20), light(5));
                 p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(3.0, r.height() - 10.0)), 2, LAMP);
                 if std::mem::take(&mut self.scroll_to_selected) {
                     ui.scroll_to_rect(at(i).expand2(vec2(0.0, ROW * 1.5)), None);
@@ -95,6 +98,16 @@ impl App {
                 self.row(ui, at(i), i, frame);
             }
         });
+        // Scrolling past the end stretches the list a little, and it springs back.
+        let past = if ui.rect_contains_pointer(body_rect) { ui.input(|i| i.smooth_scroll_delta().y) } else { 0.0 };
+        self.pull = if self.motion.reduced { 0.0 } else { (self.pull * (-9.0 * self.motion.dt()).exp() + past * 0.4).clamp(-54.0, 54.0) };
+        if self.pull.abs() < 0.5 {
+            self.pull = 0.0;
+        }
+        let stretch = self.motion.to("stretch", self.pull, SMOOTH);
+        if stretch != 0.0 {
+            shift(ui.painter(), painted, vec2(0.0, stretch), body_rect);
+        }
         gradient(ui.painter(), Rect::from_min_size(body_rect.min, vec2(body_rect.width(), 6.0)), dark(60), dark(0));
     }
 
@@ -208,8 +221,9 @@ impl App {
                 if c.wave.width() > 0.0 {
                     let part = if is_loaded { self.player.seconds() / a.seconds.max(0.01) } else { 0.0 };
                     let small: Vec<u8> = a.thumb.chunks(3).map(|t| t.iter().copied().max().unwrap_or(0)).collect();
-                    widgets::wave(p, c.wave.shrink2(vec2(0.0, 7.0)), &small, fade(FAINT), LAMP, part);
+                    widgets::wave(p, c.wave.shrink2(vec2(0.0, 7.0)), &small, fade(FAINT), LAMP, part, 1.0);
                 }
+                let turn = self.motion.from(("spin", id), 0.0, 1.0, FLYING);
                 let reading = self.reading();
                 if let Some(k) = c.kind {
                     let (kind, sure) = a.kind(self.settings.trust_labels);
@@ -222,11 +236,14 @@ impl App {
                         None => (12.0, CAP),
                     };
                     if reading.key(a).is_some() {
-                        widgets::knob(p, pos2(c.key.left() + 8.0, mid), 7.5, hour, fade(color));
+                        widgets::knob(p, pos2(c.key.left() + 8.0, mid), 7.5, hour - 4.0 * (1.0 - turn), fade(color));
                     } else {
                         p.circle_filled(pos2(c.key.left() + 8.0, mid), 2.4, fade(QUIET));
                     }
                     p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, text, legend(14.5), fade(LEGEND));
+                } else if let Some(g) = a.guess(self.settings.trust_labels).filter(|_| self.settings.guess || self.guessed.contains(&path)) {
+                    p.circle_stroke(pos2(c.key.left() + 8.0, mid), 5.5, Stroke::new(1.2, fade(FAINT)));
+                    p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, g.show(self.settings.notation), legend(14.5), fade(FAINT));
                 }
                 if let Some((bpm, _)) = reading.tempo(a) {
                     p.text(pos2(c.tempo.right(), mid), Align2::RIGHT_CENTER, show_bpm(bpm), legend(14.5), fade(LEGEND));
@@ -320,7 +337,7 @@ impl App {
             }
             // Last, as it empties the list this menu belongs to.
             if self.settings.checking && item(ui, "Clear Check", true) {
-                self.clear_check();
+                self.next = Some(Change::Clear);
             }
         });
     }

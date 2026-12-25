@@ -1,9 +1,12 @@
 //! The channel strip: everything known about the selected sound.
 
+use std::path::Path;
+
 use eframe::egui::{self, Align2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use needle_core::{Analysis, Fix, Form, Mode, Notation, Source, key::note_name};
+use needle_core::{Analysis, Fix, Form, Guess, Mode, Notation, Source, key::note_name};
 
 use crate::app::{App, clock, show_bpm};
+use crate::deck;
 use crate::motion::FLYING;
 use crate::theme::*;
 use crate::widgets::{self, icons};
@@ -16,10 +19,10 @@ impl App {
         let level = self.player.level_db();
         let awake = self.player.playing();
         // Short windows get a lower meter and shorter faders, so less hides below the edge.
-        let room = ((rect.height() - 480.0) / 180.0).clamp(0.0, 1.0);
+        let room = ((rect.height() - 640.0) / 300.0).clamp(0.0, 1.0);
         widgets::vu_meter(ui, &mut self.motion, &self.surface, vec2(rect.width(), egui::lerp(104.0..=142.0, room)), level, awake);
         ui.add_space(10.0);
-        egui::ScrollArea::vertical().id_salt("strip").auto_shrink(false).show(ui, |ui| self.strip_body(ui, rect.width(), egui::lerp(96.0..=128.0, room), frame));
+        egui::ScrollArea::vertical().id_salt("strip").auto_shrink(false).show(ui, |ui| self.strip_body(ui, rect.width(), egui::lerp(104.0..=128.0, room), frame));
     }
 
     fn strip_body(&mut self, ui: &mut Ui, width: f32, throw: f32, frame: &eframe::Frame) {
@@ -28,22 +31,38 @@ impl App {
         let analysis = current.as_ref().and_then(|c| c.2.as_ref());
 
         // Name.
-        let (r, hit) = ui.allocate_exact_size(vec2(width, 38.0), Sense::drag());
+        let tags = analysis.and_then(|a| a.tags.as_deref());
+        let (head, _) = ui.allocate_exact_size(vec2(width, 62.0), Sense::hover());
+        let art = current.as_ref().filter(|_| tags.is_some_and(|t| t.cover)).map(|c| c.1.as_path());
+        self.cover.want(ui.ctx(), art);
+        self.turntable(ui, pos2(head.right() - 42.0, head.center().y + 2.0), current.as_ref().map(|c| c.1.as_path()), analysis);
+        let r = Rect::from_min_max(head.min, pos2(head.right() - 86.0, head.bottom()));
+        let hit = ui.interact(r, egui::Id::unique("strip name"), Sense::drag());
         match &current {
             Some((name, path, _)) => {
                 let stem = name.rsplit_once('.').map_or(name.as_str(), |s| s.0);
-                let mut job = egui::text::LayoutJob::simple(stem.into(), body(14.5), LEGEND, width);
+                let mut job = egui::text::LayoutJob::simple(stem.into(), body(14.5), LEGEND, r.width());
                 job.wrap.max_rows = 2;
                 job.wrap.break_anywhere = true;
                 let g = ui.painter().layout_job(job);
-                ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, LEGEND);
+                let artist = tags.and_then(|t| t.artist.as_ref());
+                let top = r.center().y - (g.size().y + if artist.is_some() { 18.0 } else { 0.0 }) / 2.0;
+                let under = top + g.size().y + 10.0;
+                ui.painter().galley(pos2(r.left(), top), g, LEGEND);
+                if let Some(artist) = artist {
+                    let mut job = egui::text::LayoutJob::simple_singleline(artist.clone(), body(12.5), QUIET);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(r.width());
+                    let g = ui.painter().layout_job(job);
+                    ui.painter().galley(pos2(r.left(), under - g.size().y / 2.0), g, QUIET);
+                }
                 if let Some(id) = id.filter(|_| hit.drag_started()) {
                     self.drag_out(id, frame);
                 }
                 hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(path.display().to_string());
             }
             None => {
-                ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Select a sound to hear it", body(14.5), QUIET);
+                let g = ui.painter().layout("Select a sound to hear it".into(), body(14.5), QUIET, r.width());
+                ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, QUIET);
             }
         }
         ui.add_space(6.0);
@@ -120,7 +139,39 @@ impl App {
                     }
                 });
             }
+            if let (Some(tags), Some((_, path, _))) = (&a.tags, &current) {
+                ui.add_space(12.0);
+                self.tag_card(ui, width, path, tags);
+            }
             ui.add_space(6.0);
+        }
+    }
+
+    /// The record on its platter. Click it to play or pause.
+    fn turntable(&mut self, ui: &mut Ui, c: egui::Pos2, path: Option<&Path>, a: Option<&Analysis>) {
+        const R: f32 = 28.0;
+        let loaded = path.is_some() && self.player.path.as_deref() == path;
+        let playing = loaded && self.player.playing();
+        let at = a.map_or(0.0, |a| self.player.seconds() / a.seconds.max(0.01));
+        let trust = self.settings.trust_labels;
+        let key = a.and_then(|a| a.key(trust).map(|k| k.0));
+        let picture = path.and_then(|path| {
+            let id = self.cover.of(path)?.id();
+            Some((id, self.motion.from(("picture", path), 0.0, 1.0, crate::motion::SMOOTH).clamp(0.0, 1.0)))
+        });
+        let record = deck::Record {
+            part: (loaded && (playing || at > 0.001)).then_some(at),
+            spinning: playing,
+            label: key.map_or(shade(QUIET, -0.1), |k| hour_color(k.camelot_hour(), k.mode == Mode::Minor)),
+            picture,
+        };
+        self.table.draw(ui.painter(), &mut self.motion, "table", c, R, &record);
+        let r = ui.interact(Rect::from_center_size(c, egui::Vec2::splat(R * 2.0)), egui::Id::unique("turntable"), if path.is_some() { Sense::click() } else { Sense::hover() });
+        if r.clicked() {
+            self.toggle_play();
+        }
+        if path.is_some() {
+            r.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
     }
 
@@ -131,7 +182,8 @@ impl App {
         let loaded = self.player.path.as_ref() == Some(&path);
         let part = if loaded { (self.player.seconds() / seconds.max(0.01)).clamp(0.0, 1.0) } else { 0.0 };
         let inner = r.shrink2(vec2(9.0, 7.0));
-        widgets::wave(ui.painter(), inner, &thumb, FAINT, LAMP, part);
+        let grown = self.motion.from(("wave", &path), 0.0, 1.0, crate::motion::Feel(14.0, 0.78));
+        widgets::wave(ui.painter(), inner, &thumb, FAINT, LAMP, part, grown);
         if loaded {
             let x = inner.left() + inner.width() * part;
             ui.painter().vline(x, r.y_range().shrink(4.0), Stroke::new(1.5, LEGEND));
@@ -157,6 +209,12 @@ impl App {
         let lit = self.motion.to(("reading", name), (on && (r.hovered() || r.has_focus())) as u8 as f32, crate::motion::QUICK).clamp(0.0, 1.0);
         ui.painter().rect_filled(rect, 5, light((lit * 16.0) as u8));
         if on { r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Not right? Click to set the {name}.")) } else { r }
+    }
+
+    /// The nearest key, where none is clear and a guess is wanted.
+    fn guess(&self, a: &Analysis) -> Option<Guess> {
+        let wanted = self.settings.guess || self.current().is_some_and(|c| self.guessed.contains(&c.0.path));
+        a.guess(self.settings.trust_labels).filter(|_| wanted)
     }
 
     /// Everything that matters, in one row, for the small window.
@@ -194,7 +252,7 @@ impl App {
         let size = vec2(left.available_width(), row.height() - 2.0);
         self.big_wave(&mut left, size);
 
-        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())));
+        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())).or_else(|| self.guess(a).map(|g| g.show(notation))));
         let bpm = a.and_then(|a| a.bpm(trust));
         for (what, spot, big, under) in [
             ("key", key, key_text, "key"),
@@ -227,7 +285,9 @@ impl App {
             self.tempo_fix_menu(&on_tempo, id, a);
         }
         let c = pos2(area.left() + 46.0, area.top() + 50.0);
-        let hour = key.map_or(12.0, |k| k.0.camelot_hour() as f32);
+        let guess = analysis.and_then(|a| self.guess(a));
+        let near = key.map(|k| k.0).or(guess.and_then(Guess::key));
+        let hour = near.map_or(12.0, |k| k.camelot_hour() as f32);
         // Turn the short way round.
         let before = self.knob_turn;
         let mut target = hour;
@@ -235,8 +295,8 @@ impl App {
         while before - target > 6.0 { target += 12.0; }
         self.knob_turn = target;
         let turn = self.motion.to("key knob", target, FLYING);
-        let lit = self.motion.to("key colour", key.is_some() as u8 as f32, crate::motion::SMOOTH).clamp(0.0, 1.0);
-        let color = key.map_or(self.knob_color, |k| hour_color(k.0.camelot_hour(), k.0.mode == Mode::Minor));
+        let lit = self.motion.to("key colour", if key.is_some() { 1.0 } else if near.is_some() { 0.4 } else { 0.0 }, crate::motion::SMOOTH).clamp(0.0, 1.0);
+        let color = near.map_or(self.knob_color, |k| hour_color(k.camelot_hour(), k.mode == Mode::Minor));
         self.knob_color = color;
         let p = ui.painter();
         for h in 1..=12 {
@@ -249,12 +309,14 @@ impl App {
 
         let x = area.left() + 100.0;
         let clip = p.with_clip_rect(Rect::from_min_max(area.min, pos2(split - 6.0, area.max.y)).intersect(ui.clip_rect()));
+        let offer = analysis.and_then(|a| a.guess(trust));
         let (big, small) = match (key, note) {
             (Some((k, _)), _) => (k.show(notation), if notation == Notation::Camelot || notation == Notation::OpenKey { k.long_name(notation) } else { k.show(Notation::Camelot) }),
             (None, Some((n, _))) => (note_name(n, notation).to_string(), "root note".into()),
+            _ if let Some(g) = guess => (g.show(notation), if g.key().is_some() { "nearest key".into() } else { "nearest note".into() }),
             _ => ("–".into(), if analysis.is_some() { "no clear key".into() } else { "key".into() }),
         };
-        clip.text(pos2(x, area.top() + 26.0), Align2::LEFT_CENTER, big, legend(34.0), LEGEND);
+        clip.text(pos2(x, area.top() + 26.0), Align2::LEFT_CENTER, big, legend(34.0), if guess.is_some() { QUIET } else { LEGEND });
         clip.text(pos2(x, area.top() + 53.0), Align2::LEFT_CENTER, small, legend(14.0), QUIET);
         if let Some(a) = analysis {
             let conflict = trust && a.key_conflict();
@@ -265,21 +327,29 @@ impl App {
                 Some(Source::Tag) => ("from tag".into(), QUIET),
                 Some(Source::You) => ("set by you".into(), QUIET),
                 Some(Source::Audio) => (sureness(heard.map(|h| h.confidence).or(a.heard_note.map(|h| h.confidence))).into(), QUIET),
-                None => (String::new(), QUIET),
+                None => (guess.map_or(String::new(), |g| if g.confidence() >= 0.3 { "rough guess" } else { "long shot" }.into()), QUIET),
             };
             clip.text(pos2(x, area.top() + 72.0), Align2::LEFT_CENTER, text, legend(12.5), ink);
         }
 
+        if offer.is_some() && guess.is_none() {
+            let spot = Rect::from_min_size(pos2(x, area.top() + 65.0), vec2(62.0, 22.0));
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(spot));
+            if widgets::lamp_button(&mut ui, &mut self.motion, spot.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked()
+                && let Some(path) = self.current().map(|c| c.0.path.clone())
+            {
+                self.guessed.insert(path);
+                // Once round the dial before it settles.
+                self.knob_turn += 12.0;
+            }
+        }
+
         // Tempo: digits roll to the new value.
         let tempo = analysis.and_then(|a| self.reading().tempo(a));
-        let shown = tempo.map(|t| {
-            let v = self.motion.to("bpm", t.0, FLYING);
-            if (v - t.0).abs() < 0.4 { t.0 } else { v.round() }
-        });
         let right = area.right();
         let p = ui.painter();
-        p.text(pos2(right, area.top() + 26.0), Align2::RIGHT_CENTER, shown.map_or("–".into(), show_bpm), legend(34.0), LEGEND);
-        p.text(pos2(right, area.top() + 53.0), Align2::RIGHT_CENTER, match analysis {
+        deck::counter(p, &mut self.motion, &self.surface, pos2(right, area.top() + 24.0), tempo.map(|t| t.0));
+        p.text(pos2(right, area.top() + 55.0), Align2::RIGHT_CENTER, match analysis {
             Some(a) if tempo.is_none() => if a.form() == Form::OneShot { "one-shot" } else { "no clear tempo" },
             _ => "BPM",
         }, legend(14.0), QUIET);

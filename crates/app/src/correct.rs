@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText, Ui, vec2};
 use needle_core::{Analysis, Fix, Form, Key, Kind, key::note_name};
 
 use crate::app::{App, show_bpm};
+use crate::deck;
 use crate::theme::*;
 use crate::widgets;
 
@@ -26,11 +27,11 @@ impl Taps {
     }
 }
 
-fn menu(r: &egui::Response, body: impl FnOnce(&mut Ui)) {
+fn menu(r: &egui::Response, body: impl FnOnce(&mut Ui)) -> Option<egui::InnerResponse<()>> {
     egui::Popup::menu(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
         body(ui);
-    });
+    })
 }
 
 impl App {
@@ -64,8 +65,22 @@ impl App {
 
     pub fn key_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
         let (trust, notation) = (self.settings.trust_labels, self.settings.notation);
+        let near = |ui: &mut Ui, app: &mut Self, offers: Vec<(String, Fix)>| {
+            if offers.is_empty() {
+                return;
+            }
+            ui.label(RichText::new("Sounds closest to").color(QUIET));
+            ui.horizontal(|ui| {
+                let width = (268.0 - 6.0 * (offers.len() - 1) as f32) / offers.len() as f32;
+                for (text, fix) in offers {
+                    if widgets::lamp_button(ui, &mut app.motion, vec2(width, 28.0), &text, false, LAMP).clicked() {
+                        app.correct(id, |a| Fix { key: fix.key, note: fix.note, ..a.fix });
+                    }
+                }
+            });
+        };
         let one_shot = a.form() == Form::OneShot && a.key(trust).is_none();
-        menu(r, |ui| {
+        let shown = menu(r, |ui| {
             ui.set_width(268.0);
             if one_shot {
                 self.heading(ui, id, "root note");
@@ -80,12 +95,16 @@ impl App {
                         }
                     }
                 });
+                if now.is_none() {
+                    near(ui, self, a.note_guess.iter().map(|g| (note_name(g.value, notation).to_string(), Fix { note: Some(g.value), ..Fix::default() })).collect());
+                }
             } else {
                 self.heading(ui, id, "key");
                 let now = a.key(trust).map(|k| k.0);
                 if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, now, false, false, notation) {
                     self.correct(id, |a| Fix { key: Some(k), note: None, ..a.fix });
                 }
+                near(ui, self, a.key_ranks.iter().map(|g| (g.value.show(notation), Fix { key: Some(g.value), ..Fix::default() })).collect());
                 // The two mistakes a listener makes too, one click away.
                 if let Some(k) = now {
                     let relative = Key::from_camelot(k.camelot_hour(), if k.mode == needle_core::Mode::Major { needle_core::Mode::Minor } else { needle_core::Mode::Major });
@@ -101,11 +120,12 @@ impl App {
             }
             self.undo(ui, id, 268.0, a.fix.key.is_some() || a.fix.note.is_some(), |f| (f.key, f.note) = (None, None));
         });
+        deck::pop(&mut self.motion, r, shown);
     }
 
     pub fn tempo_fix_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
         let now = a.bpm(self.settings.trust_labels).map(|b| b.0);
-        menu(r, |ui| {
+        let shown = menu(r, |ui| {
             ui.set_width(222.0);
             self.heading(ui, id, "tempo");
             ui.horizontal(|ui| {
@@ -142,10 +162,11 @@ impl App {
             }
             self.undo(ui, id, 222.0, a.fix.bpm.is_some(), |f| f.bpm = None);
         });
+        deck::pop(&mut self.motion, r, shown);
     }
 
     pub fn type_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
-        menu(r, |ui| {
+        let shown = menu(r, |ui| {
             ui.set_width(270.0);
             self.heading(ui, id, "type");
             ui.horizontal(|ui| {
@@ -168,6 +189,7 @@ impl App {
             });
             self.undo(ui, id, 270.0, a.fix.kind.is_some() || a.fix.form.is_some(), |f| (f.kind, f.form) = (None, None));
         });
+        deck::pop(&mut self.motion, r, shown);
     }
 }
 

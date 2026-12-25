@@ -9,6 +9,7 @@ use needle_core::Kind;
 use needle_library::Library;
 
 use crate::app::{App, grouped};
+use crate::stage::Change;
 use crate::theme::LAMP;
 use crate::view::{Column, Filter};
 use crate::widgets;
@@ -107,10 +108,10 @@ impl App {
             let size = vec2((width - 4.0) / 2.0, 30.0);
             let on = self.settings.checking;
             if widgets::lamp_button(ui, &mut self.motion, size, "Library", !on, LAMP).on_hover_text("Your folders and files, kept (Ctrl+1)").clicked() {
-                self.turn_to(false);
+                self.next = Some(Change::Turn(false));
             }
             if widgets::lamp_button(ui, &mut self.motion, size, "Check", on, LAMP).on_hover_text("Look at files without adding them (Ctrl+2)").clicked() {
-                self.turn_to(true);
+                self.next = Some(Change::Turn(true));
             }
         });
     }
@@ -131,7 +132,7 @@ impl App {
             self.keep(&ids);
         }
         if widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "Clear", false, LAMP).on_hover_text("Forget these. The files stay where they are.").clicked() {
-            self.clear_check();
+            self.next = Some(Change::Clear);
         }
     }
 

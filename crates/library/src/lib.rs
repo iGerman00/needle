@@ -20,7 +20,7 @@ pub use store::{Record, Store};
 use workers::{Job, Pool};
 
 /// Bump when detection changes enough that cached results should be redone.
-pub const ENGINE_VERSION: u32 = 2;
+pub const ENGINE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub enum Status {

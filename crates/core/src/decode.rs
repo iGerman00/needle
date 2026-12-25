@@ -13,6 +13,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTagKey};
 use symphonia::core::probe::Hint;
 
+use crate::tags::{self, Tags};
 use crate::Error;
 
 /// File extensions the engine can open.
@@ -130,40 +131,27 @@ impl MediaSource for Repaired {
     }
 }
 
-/// Values written into the file by whoever made it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct EmbeddedTags {
-    pub bpm: Option<f32>,
-    pub key: Option<String>,
-    pub title: Option<String>,
-    pub artist: Option<String>,
-    pub genre: Option<String>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct StreamInfo {
     pub sample_rate: u32,
     pub channels: u16,
     pub frames: u64,
     pub truncated: bool,
-    pub tags: EmbeddedTags,
+    /// Only what the decoder passes along; [`tags::read`] knows more.
+    pub tags: Tags,
 }
 
-fn read_tags(rev: &MetadataRevision, out: &mut EmbeddedTags) {
+fn read_tags(rev: &MetadataRevision, out: &mut Tags) {
     for tag in rev.tags() {
-        let value = tag.value.to_string();
-        let value = value.trim_matches(['\0', ' ']);
-        if value.is_empty() {
-            continue;
-        }
+        let Some(value) = tags::clean(&tag.value.to_string()) else { continue };
         match tag.std_key {
-            Some(StandardTagKey::Bpm) => out.bpm = value.parse().ok().filter(|b| (20.0..400.0).contains(b)),
-            Some(StandardTagKey::TrackTitle) => out.title = Some(value.into()),
-            Some(StandardTagKey::Artist) => out.artist = Some(value.into()),
-            Some(StandardTagKey::Genre) => out.genre = Some(value.into()),
-            _ if tag.key.eq_ignore_ascii_case("TKEY") || tag.key.eq_ignore_ascii_case("INITIALKEY") => {
-                out.key = Some(value.into())
-            }
+            Some(StandardTagKey::Bpm) => out.bpm = tags::tempo(&value),
+            Some(StandardTagKey::TrackTitle) => out.title = Some(value),
+            Some(StandardTagKey::Artist) => out.artist = Some(value),
+            Some(StandardTagKey::Album) => out.album = Some(value),
+            Some(StandardTagKey::Genre) => out.genre = Some(value),
+            Some(StandardTagKey::Comment) => out.comment = Some(value),
+            _ if tag.key.eq_ignore_ascii_case("TKEY") || tag.key.eq_ignore_ascii_case("INITIALKEY") => out.key = tags::key(&value),
             _ => {}
         }
     }

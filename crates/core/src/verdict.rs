@@ -2,10 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::key::{Key, Mode};
+use crate::key::{Key, Mode, Notation, note_name};
 use crate::meter::Levels;
 use crate::model::{self, softmax};
-use crate::names::{self, NameHint};
+use crate::names::NameHint;
+use crate::tags::Tags;
 use crate::timbre::{self, Character};
 use crate::{Evidence, tonal};
 
@@ -79,6 +80,34 @@ pub enum Source {
     You,
 }
 
+/// The nearest answer where nothing is certain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Guess {
+    Key(Detected<Key>),
+    Note(Detected<u8>),
+}
+
+impl Guess {
+    pub fn confidence(self) -> f32 {
+        match self {
+            Self::Key(d) => d.confidence,
+            Self::Note(d) => d.confidence,
+        }
+    }
+
+    pub fn key(self) -> Option<Key> {
+        if let Self::Key(d) = self { Some(d.value) } else { None }
+    }
+
+    /// With a question mark, so it never passes for an answer.
+    pub fn show(self, n: Notation) -> String {
+        match self {
+            Self::Key(d) => format!("{}?", d.value.show(n)),
+            Self::Note(d) => format!("{}?", note_name(d.value, n)),
+        }
+    }
+}
+
 /// Corrections made by hand. They win over everything else.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,8 +143,13 @@ pub struct Analysis {
     /// Second-best tempo, usually half or double.
     pub other_bpm: Option<f32>,
     pub heard_key: Option<Detected<Key>>,
+    /// The likeliest keys, best first, however weak the evidence. For when someone
+    /// wants a guess rather than no answer.
+    pub key_ranks: Vec<Detected<Key>>,
     /// Root of a one-shot or bass note, as a pitch class.
     pub heard_note: Option<Detected<u8>>,
+    /// The likeliest root, however weak the evidence.
+    pub note_guess: Option<Detected<u8>>,
     /// Fundamental in Hz where one is clear.
     pub pitch_hz: Option<f32>,
     /// Cents away from A440.
@@ -126,6 +160,8 @@ pub struct Analysis {
     pub hint: NameHint,
     pub tag_bpm: Option<f32>,
     pub tag_key: Option<Key>,
+    /// What else is written in the file, if anything.
+    pub tags: Option<Box<Tags>>,
     #[serde(with = "serde_bytes_vec")]
     pub thumb: Vec<u8>,
     #[serde(with = "serde_bytes_vec")]
@@ -241,6 +277,18 @@ impl Analysis {
         self.heard_note.map(|d| (d.value, Source::Audio))
     }
 
+    /// What to offer when [`Self::key`] and [`Self::note`] have no answer.
+    pub fn guess(&self, trust_labels: bool) -> Option<Guess> {
+        if self.key(trust_labels).is_some() || self.note(trust_labels).is_some() {
+            return None;
+        }
+        if self.form() == Form::OneShot {
+            self.note_guess.map(Guess::Note)
+        } else {
+            self.key_ranks.first().copied().map(Guess::Key)
+        }
+    }
+
     /// The label and the audio clearly disagree. Half and double tempo, and
     /// closely related keys, are not disagreements.
     pub fn bpm_conflict(&self) -> bool {
@@ -294,6 +342,11 @@ fn from_each_tonic(net: &model::Mlp, chroma: &tonal::Chroma, minor_lean: f32) ->
     out
 }
 
+/// Output `i` of the key model.
+fn key_of(i: usize) -> Key {
+    Key::new((i / 2) as u8, if i.is_multiple_of(2) { Mode::Major } else { Mode::Minor })
+}
+
 pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
     let (hidden, mut types) = model::TYPE.run(&e.timbre);
     softmax(&mut types);
@@ -340,11 +393,25 @@ pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
     let pitched = e.tonal.chroma[5].iter().any(|v| *v > 0.0) && !silent;
     let mut heard_key = None;
     let mut heard_note = None;
+    let mut key_ranks = Vec::new();
+    let mut note_guess = None;
+    // Noise makes the models sure of nothing in particular, so weigh them by how
+    // much of the sound is pitch at all.
+    let footing = (e.tonal.tonalness / 0.4).min(1.0);
+    if pitched {
+        let mut p = from_each_tonic(&model::KEY, &e.tonal.chroma, if form == Form::Song { 0.0 } else { LOOP_MINOR_LEAN });
+        for _ in 0..3 {
+            let (i, c) = best(&p);
+            p[i] = 0.0;
+            key_ranks.push(Detected { value: key_of(i), confidence: c * footing });
+        }
+        let (i, c) = best(&from_each_tonic(&model::ROOT, &e.tonal.chroma, 0.0));
+        note_guess = Some(Detected { value: i as u8, confidence: c * footing });
+    }
     if pitched && form != Form::OneShot && !kind.value.is_drum() && e.tonal.tonalness > 0.12 {
         let (i, p) = best(&from_each_tonic(&model::KEY, &e.tonal.chroma, if form == Form::Song { 0.0 } else { LOOP_MINOR_LEAN }));
         if p >= SHOW_KEY {
-            let mode = if i % 2 == 0 { Mode::Major } else { Mode::Minor };
-            heard_key = Some(Detected { value: Key::new((i / 2) as u8, mode), confidence: p });
+            heard_key = Some(Detected { value: key_of(i), confidence: p });
         }
     }
     let can_ring = !matches!(kind.value, Kind::Hat | Kind::Cymbal | Kind::Clap | Kind::Drums | Kind::Snare | Kind::Percussion) || e.tonal.voiced > 0.6;
@@ -369,7 +436,9 @@ pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
         heard_bpm,
         other_bpm,
         heard_key,
+        key_ranks,
         heard_note,
+        note_guess,
         pitch_hz,
         tuning: e.tonal.tuning,
         levels: e.levels,
@@ -377,7 +446,8 @@ pub fn decide(e: &Evidence, hint: NameHint) -> Analysis {
         onsets: e.rhythm.onsets.len() as u32,
         hint,
         tag_bpm: e.stream.tags.bpm,
-        tag_key: e.stream.tags.key.as_deref().and_then(|k| names::parse_key(k.trim())).and_then(|(r, m)| Some(Key::new(r, m.or(Some(Mode::Major))?))),
+        tag_key: e.stream.tags.key,
+        tags: (!e.stream.tags.is_empty()).then(|| Box::new(e.stream.tags.clone())),
         thumb: e.thumb.to_vec(),
         print: hidden.iter().take(PRINT).map(|v| (v / top * 255.0) as u8).collect(),
         fix: Fix::default(),

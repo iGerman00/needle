@@ -174,3 +174,69 @@ fn a_padded_format_chunk_reads_the_same() {
     let padded = engine.analyze(&f.0).unwrap();
     assert_eq!((plain.seconds, plain.levels.lufs, plain.heard_bpm.map(|b| b.value)), (padded.seconds, padded.levels.lufs, padded.heard_bpm.map(|b| b.value)));
 }
+
+fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut b = name.to_vec();
+    b.extend((body.len() as u32).to_le_bytes());
+    b.extend(body);
+    b.resize(b.len() + b.len() % 2, 0);
+    b
+}
+
+/// Append chunks to a WAV and correct its size.
+fn append(path: &Path, extra: &[Vec<u8>]) {
+    let mut b = std::fs::read(path).unwrap();
+    b.extend(extra.concat());
+    let size = (b.len() as u32 - 8).to_le_bytes();
+    b[4..8].copy_from_slice(&size);
+    std::fs::write(path, b).unwrap();
+}
+
+#[test]
+fn reads_what_is_written_inside() {
+    let file = Temp::new("tagged.wav");
+    wav(&file.0, &groove(120.0, 4, &[]), 1);
+    let frame = |id: &[u8; 4], text: &str| {
+        let mut f = id.to_vec();
+        f.extend((text.len() as u32 + 1).to_be_bytes());
+        f.extend([0, 0, 0]);
+        f.extend(text.as_bytes());
+        f
+    };
+    let frames = [frame(b"TPE1", "Someone"), frame(b"TKEY", "8A"), frame(b"TBPM", "119")].concat();
+    let mut id3 = b"ID3\x03\x00\x00\x00\x00".to_vec();
+    id3.extend([(frames.len() >> 7) as u8, (frames.len() & 127) as u8]);
+    id3.extend(frames);
+    append(&file.0, &[chunk(b"LIST", &[b"INFO".to_vec(), chunk(b"INAM", b"A title\0")].concat()), chunk(b"id3 ", &id3)]);
+    let a = Engine::new().analyze(&file.0).unwrap();
+    let tags = a.tags.as_ref().unwrap();
+    assert_eq!((tags.title.as_deref(), tags.artist.as_deref()), (Some("A title"), Some("Someone")));
+    assert_eq!(a.tag_key, Some(Key::new(9, Mode::Minor)));
+    assert_eq!(a.tag_bpm, Some(119.0));
+}
+
+#[test]
+fn a_loop_chunk_counts_only_when_it_fits() {
+    for (bpm, want) in [(120.0f32, Some(120.0)), (133.0, None)] {
+        let file = Temp::new(&format!("acid{bpm}.wav"));
+        wav(&file.0, &groove(120.0, 4, &[]), 1);
+        let mut acid = vec![0u8; 12];
+        acid.extend(16u32.to_le_bytes());
+        acid.extend([4, 0, 4, 0]);
+        acid.extend(bpm.to_le_bytes());
+        append(&file.0, &[chunk(b"acid", &acid)]);
+        assert_eq!(Engine::new().analyze(&file.0).unwrap().tag_bpm, want);
+    }
+}
+
+#[test]
+fn a_guess_stands_in_only_where_nothing_is_clear() {
+    let file = Temp::new("guess.wav");
+    wav(&file.0, &groove(120.0, 8, &[[57, 60, 64], [53, 57, 60], [55, 59, 62], [57, 60, 64]]), 1);
+    let mut a = Engine::new().analyze(&file.0).unwrap();
+    assert!(a.key(false).is_some() && a.guess(false).is_none());
+    assert_eq!(a.key_ranks[0].value, a.heard_key.unwrap().value);
+    a.heard_key = None;
+    a.heard_note = None;
+    assert!(a.guess(false).unwrap().show(needle_core::Notation::Sharps).ends_with('?'));
+}

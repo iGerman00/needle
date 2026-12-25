@@ -39,6 +39,8 @@ pub struct Settings {
     pub folders: Vec<PathBuf>,
     pub notation: Notation,
     pub trust_labels: bool,
+    /// Show the nearest key where none is clear.
+    pub guess: bool,
     pub autoplay: bool,
     pub level_previews: bool,
     pub reduce_motion: bool,
@@ -64,6 +66,7 @@ impl Default for Settings {
             folders: Vec::new(),
             notation: Notation::Sharps,
             trust_labels: true,
+            guess: false,
             autoplay: true,
             level_previews: false,
             reduce_motion: false,

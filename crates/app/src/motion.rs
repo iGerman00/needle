@@ -54,6 +54,16 @@ impl Motion {
         self.moving
     }
 
+    /// Seconds since the last frame.
+    pub fn dt(&self) -> f32 {
+        self.dt
+    }
+
+    /// Let [`Self::from`] play again from its start.
+    pub fn forget(&mut self, key: impl Hash + std::fmt::Debug) {
+        self.springs.remove(&Id::unique(key));
+    }
+
     /// Ease the value called `key` towards `target`, starting at the target.
     pub fn to(&mut self, key: impl Hash + std::fmt::Debug, target: f32, feel: Feel) -> f32 {
         self.from(key, target, target, feel)

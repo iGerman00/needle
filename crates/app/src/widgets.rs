@@ -45,7 +45,10 @@ fn cap(p: &Painter, rect: Rect, down: f32, face: Color32) {
     let top = rect.translate(vec2(0.0, down * 1.2 - 0.6));
     p.rect_filled(top, r, face);
     let half = Rect::from_min_max(top.min + vec2(2.0, 1.0), pos2(top.max.x - 2.0, top.center().y));
-    gradient(p, half, light((26.0 * (1.0 - down * 0.7)) as u8), light(0));
+    // Moulded plastic: the shine ends in a crisp line across the middle.
+    gradient(p, half, light((44.0 * (1.0 - down * 0.7)) as u8), light((15.0 * (1.0 - down * 0.7)) as u8));
+    let below = Rect::from_min_max(pos2(half.left(), half.bottom()), top.max - vec2(2.0, 1.0));
+    gradient(p, below, light(0), light(12));
     p.hline(top.x_range().shrink(3.0), top.top() + 0.8, Stroke::new(1.0, light((46.0 * (1.0 - down)) as u8)));
 }
 
@@ -273,8 +276,9 @@ pub fn vu_meter(ui: &mut Ui, m: &mut Motion, surface: &Surface, size: Vec2, leve
     r.on_hover_text("Average level of the preview. 0 VU is −14 dBFS.");
 }
 
-/// Waveform bars. `played` 0..=1 is drawn lit.
-pub fn wave(p: &Painter, rect: Rect, thumb: &[u8], base: Color32, lit: Color32, played: f32) {
+/// Waveform bars. `played` 0..=1 is drawn lit. `grown` 0..=1 raises them from the
+/// middle line, left to right.
+pub fn wave(p: &Painter, rect: Rect, thumb: &[u8], base: Color32, lit: Color32, played: f32, grown: f32) {
     if thumb.is_empty() {
         return;
     }
@@ -284,7 +288,8 @@ pub fn wave(p: &Painter, rect: Rect, thumb: &[u8], base: Color32, lit: Color32, 
     for (i, v) in thumb.iter().enumerate() {
         let t = i as f32 / thumb.len() as f32;
         // Square-root scaling keeps tails visible.
-        let h = (*v as f32 / 255.0).sqrt().max(0.03) * rect.height() * 0.5;
+        let up = (grown * 1.7 - t * 0.7).clamp(0.0, 1.08);
+        let h = (*v as f32 / 255.0).sqrt().max(0.03) * rect.height() * 0.5 * up;
         let x = rect.left() + i as f32 * step;
         mesh.add_colored_rect(Rect::from_min_max(pos2(x, mid - h), pos2(x + (step * 0.72).max(1.0), mid + h)), if t < played { lit } else { base });
     }

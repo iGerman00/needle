@@ -11,6 +11,7 @@ Usage: needle-cli [options] <file or folder>...
 
   --csv, --json     Machine-readable output (JSON is one object per line)
   --audio-only      Ignore tempo and key written in file names and tags
+  --guess           Show the nearest key, as Am?, where none is clear
   --notation <n>    sharps, flats, camelot or open
   --threads <n>     Worker threads (default: half the cores)
   --cache <file>    Reuse results between runs
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
 fn run() -> Result<usize, String> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let (mut format, mut trust, mut notation, mut cache) = (Format::Table, true, Notation::Sharps, None);
+    let mut guess = false;
     let mut threads = std::thread::available_parallelism().map_or(2, |n| n.get().div_ceil(2));
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -56,6 +58,7 @@ fn run() -> Result<usize, String> {
             Some("--csv") => format = Format::Csv,
             Some("--json") => format = Format::Json,
             Some("--audio-only") => trust = false,
+            Some("--guess") => guess = true,
             Some("--cache") => cache = Some(PathBuf::from(value("--cache")?)),
             Some("--threads") => {
                 threads = value("--threads")?.to_str().and_then(|v| v.parse().ok()).ok_or("--threads needs a number")?
@@ -106,7 +109,7 @@ fn run() -> Result<usize, String> {
         Format::Table => {
             for e in &lib.entries {
                 if let Some(a) = e.status.ready() {
-                    writeln!(out, "{}", row(&e.name, a, trust, notation)).map_err(err)?;
+                    writeln!(out, "{}", row(&e.name, a, trust, guess, notation)).map_err(err)?;
                 }
             }
         }
@@ -126,8 +129,9 @@ fn run() -> Result<usize, String> {
     Ok(failures)
 }
 
-fn row(name: &str, a: &Analysis, trust: bool, notation: Notation) -> String {
+fn row(name: &str, a: &Analysis, trust: bool, guess: bool, notation: Notation) -> String {
     let bpm = a.bpm(trust).map_or("-".into(), |b| format!("{}", b.0));
-    let key = a.key(trust).map(|k| k.0.show(notation)).or(a.note(trust).map(|n| note_name(n.0, notation).into())).unwrap_or("-".into());
-    format!("{bpm:>6}  {key:<4}  {:<8}  {:<10}  {:>6.1} LUFS  {:>7.2}s  {name}", a.form().label(), a.kind(trust).0.label(), a.levels.lufs, a.seconds)
+    let key = a.key(trust).map(|k| k.0.show(notation)).or(a.note(trust).map(|n| note_name(n.0, notation).into()));
+    let key = key.or(a.guess(trust).filter(|_| guess).map(|g| g.show(notation))).unwrap_or("-".into());
+    format!("{bpm:>6}  {key:<5}  {:<8}  {:<10}  {:>6.1} LUFS  {:>7.2}s  {name}", a.form().label(), a.kind(trust).0.label(), a.levels.lufs, a.seconds)
 }

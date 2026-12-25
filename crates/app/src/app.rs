@@ -18,6 +18,9 @@ use crate::motion::{Motion, QUICK, SMOOTH};
 use crate::page::Page;
 use crate::player::Player;
 use crate::settings::{self, Effort, Settings};
+use crate::card::Cover;
+use crate::deck::{self, Record, Turntable};
+use crate::stage::{self, Change, Ghost};
 use crate::theme::{self, *};
 use crate::view::{self, Column, Filter, Reading};
 use crate::widgets::{self, icons};
@@ -92,6 +95,16 @@ pub struct App {
     held: bool,
     /// Folder numbers that are really files added on their own.
     pub singles: BTreeSet<usize>,
+    pub table: Turntable,
+    /// The one on an empty page.
+    idle_table: Turntable,
+    pub cover: Cover,
+    /// Sounds whose best guess was asked for.
+    pub guessed: HashSet<PathBuf>,
+    /// How far the list is stretched past its end.
+    pub pull: f32,
+    pub next: Option<Change>,
+    ghost: Option<Ghost>,
 }
 
 /// What came back from a file dialog.
@@ -183,6 +196,13 @@ impl App {
             choice: None,
             held: false,
             singles: BTreeSet::new(),
+            table: Turntable::default(),
+            idle_table: Turntable::default(),
+            cover: Cover::default(),
+            guessed: HashSet::new(),
+            pull: 0.0,
+            next: None,
+            ghost: None,
         };
         if app.settings.on_top {
             app.keep_on_top(&cc.egui_ctx);
@@ -586,7 +606,7 @@ impl App {
         }
         for (key, checking) in [(Key::Num1, false), (Key::Num2, true)] {
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
-                self.turn_to(checking);
+                self.next = Some(Change::Turn(checking));
             }
         }
         // Arrows leave the search box for the list, so results can be auditioned while typing.
@@ -709,7 +729,8 @@ impl App {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
-            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_popup(ui));
+            let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_popup(ui));
+            deck::pop(&mut self.motion, &r, shown);
             let compact = ui.ctx().content_rect().width() < settings::WIDE;
             let name = if compact { "Full window" } else { "Small window" };
             if widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), name, false, LAMP, if compact { icons::grow } else { icons::shrink }).clicked() {
@@ -733,16 +754,17 @@ impl App {
         };
         let wide = |s: &str| 28.0 + s.chars().count() as f32 * 6.7;
         let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(64.0), 32.0), &label, self.filter.key.is_some(), LAMP);
-        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
+        let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, self.filter.key, self.filter.neighbours, true, notation) {
                 self.filter.key = (self.filter.key != Some(k)).then_some(k);
                 self.dirty = true;
             }
-            if ui.checkbox(&mut self.filter.neighbours, "Include keys that mix well").changed() {
+            if deck::switch(ui, &mut self.motion, 268.0, &mut self.filter.neighbours, "Include keys that mix well").changed() {
                 self.dirty = true;
             }
         });
+        deck::pop(&mut self.motion, &r, shown);
 
         let label = match self.filter.tempo {
             Some((a, b)) if a == b => format!("{a} BPM"),
@@ -750,7 +772,8 @@ impl App {
             None => "Tempo".into(),
         };
         let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(72.0), 32.0), &label, self.filter.tempo.is_some(), LAMP);
-        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| self.tempo_menu(ui));
+        let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| self.tempo_menu(ui));
+        deck::pop(&mut self.motion, &r, shown);
 
         if self.filter.narrows() || self.like.is_some() {
             let r = widgets::lamp_button(ui, &mut self.motion, vec2(74.0, 32.0), "Show all", false, LAMP).on_hover_text("Clear every filter (Esc)");
@@ -790,7 +813,7 @@ impl App {
                 }
             }
         });
-        if ui.checkbox(&mut self.filter.octaves, "Include half and double time").changed() {
+        if deck::switch(ui, &mut self.motion, 236.0, &mut self.filter.octaves, "Include half and double time").changed() {
             self.dirty = true;
         }
     }
@@ -826,28 +849,29 @@ impl App {
             }
         });
         ui.separator();
-        if ui.checkbox(&mut self.settings.trust_labels, "Use key, tempo and type from names").on_hover_text("“Lead 04 128 BPM F#m” is taken at its word. Needle still listens, and marks sounds that disagree.").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.trust_labels, "Trust names and tags").on_hover_text("Takes “Lead 04 128 BPM F#m”, or a key and tempo written in the file, at its word. Needle still listens, and marks sounds that disagree.").changed() {
             self.dirty = true;
         }
-        ui.checkbox(&mut self.settings.autoplay, "Play sounds when selected");
-        if ui.checkbox(&mut self.settings.level_previews, "Turn loud previews down").on_hover_text("Plays everything at no more than −16 LUFS. Files are not changed.").changed() {
+        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.guess, "Guess unclear keys").on_hover_text("Shows the nearest key with a question mark where none is clear. Filters keep to clear keys.");
+        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.autoplay, "Play sounds when selected");
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.level_previews, "Turn loud previews down").on_hover_text("Plays everything at no more than −16 LUFS. Files are not changed.").changed() {
             self.apply_volume();
         }
-        if ui.checkbox(&mut self.settings.reduce_motion, "Reduce motion").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.reduce_motion, "Reduce motion").changed() {
             self.motion.reduced = self.settings.reduce_motion;
         }
-        if !self.desktop.is_wayland() && ui.checkbox(&mut self.settings.on_top, "Keep above other windows").changed() {
+        if !self.desktop.is_wayland() && deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.on_top, "Keep above other windows").changed() {
             self.keep_on_top(ui.ctx());
         }
         self.quick_key_setting(ui);
-        if ui.checkbox(&mut self.settings.tray, format!("Show in the {}", tray::PLACE)).on_hover_text("Click the icon to call up Needle, and again to put it away.").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.tray, format!("Show in the {}", tray::PLACE)).on_hover_text("Click the icon to call up Needle, and again to put it away.").changed() {
             self.tray = None;
             if self.settings.tray {
                 self.show_tray();
             }
         }
         if self.can_stay() {
-            ui.checkbox(&mut self.settings.stay, "Keep running when closed").on_hover_text(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
+            deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.stay, "Keep running when closed").on_hover_text(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
         }
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -883,7 +907,7 @@ impl App {
         match self.way {
             quick::Way::Ourselves => {
                 let mut on = self.watch.is_some();
-                if ui.checkbox(&mut on, text).on_hover_text("From any program, while Needle is running. Press it again to put Needle away.").changed() {
+                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).on_hover_text("From any program, while Needle is running. Press it again to put Needle away.").changed() {
                     self.settings.quick_key = on;
                     self.watch = None;
                     if on {
@@ -893,7 +917,7 @@ impl App {
             }
             quick::Way::Kde => {
                 let mut on = self.menu_key;
-                if ui.checkbox(&mut on, text).on_hover_text("From any program, even when Needle is closed. Adds Needle to your app menu. Change the key in System Settings, under Shortcuts.").changed() {
+                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).on_hover_text("From any program, even when Needle is closed. Adds Needle to your app menu. Change the key in System Settings, under Shortcuts.").changed() {
                     match write_menu(on) {
                         Ok(()) => {
                             self.menu_key = on;
@@ -1089,9 +1113,40 @@ impl App {
         }
     }
 
+    /// Changes of page, once the page being left has been drawn.
+    fn scenes(&mut self, ui: &Ui, painted: egui::layers::ShapeIdx, rect: Rect) {
+        let p = ui.painter();
+        if let Some(change) = self.next.take() {
+            let nothing = match change {
+                Change::Turn(checking) => checking == self.settings.checking,
+                Change::Clear => !self.settings.checking,
+            };
+            if nothing {
+                return;
+            }
+            self.ghost = (!self.motion.reduced).then(|| Ghost::catch(p, painted, change));
+            self.motion.forget("page");
+            match change {
+                Change::Turn(checking) => self.turn_to(checking),
+                Change::Clear => self.clear_check(),
+            }
+            ui.ctx().request_repaint();
+        } else if let Some(ghost) = &self.ghost {
+            let offset = ghost.offset(&mut self.motion, rect);
+            if offset != 0.0 {
+                stage::shift(p, painted, vec2(offset, 0.0), rect);
+            }
+            if ghost.draw(p, rect, offset) {
+                ui.ctx().request_repaint();
+            } else {
+                self.ghost = None;
+            }
+        }
+    }
+
     fn empty(&mut self, ui: &mut Ui, rect: Rect) {
         let p = ui.painter();
-        let c = rect.center();
+        let mut c = rect.center();
         let scanning = self.lib.roots.iter().flatten().any(|r| r.scanning);
         let (title, hint) = if self.settings.checking && self.lib.entries.is_empty() && !scanning {
             ("Drop sounds here to check them", "Key, tempo and character, right away. Nothing is added to your library or saved.")
@@ -1106,6 +1161,13 @@ impl App {
         } else {
             ("Nothing matches", "Try fewer words or a wider tempo range.")
         };
+        if rect.height() > 400.0 {
+            c.y += 62.0;
+            // Set turning by sounds held over the window, or while looking for some.
+            let hovering = self.hovering || ui.input(|i| !i.raw.hovered_files.is_empty());
+            let record = Record { part: hovering.then_some(0.0), spinning: hovering || scanning, label: LAMP, picture: None };
+            self.idle_table.draw(p, &mut self.motion, "idle", c - vec2(0.0, 134.0), 62.0, &record);
+        }
         p.text(c - vec2(0.0, 38.0), Align2::CENTER_CENTER, title, body(22.0), LEGEND);
         let mut job = egui::text::LayoutJob::simple(hint.into(), body(13.5), QUIET, (rect.width() - 48.0).min(400.0));
         job.halign = egui::Align::Center;
@@ -1249,11 +1311,13 @@ impl eframe::App for App {
             Rect::from_min_max(mid.min + vec2(0.0, 38.0), pos2(mid.right(), bar.top() - 8.0))
         };
         self.surface.well(ui.painter(), list, 6);
+        let painted = ui.painter().add(egui::Shape::Noop);
         if self.rows.is_empty() {
             self.empty(ui, list);
         } else {
             self.list(ui, list.shrink(1.0), frame);
         }
+        self.scenes(ui, painted, list.shrink(1.0));
         self.foot(ui, foot);
 
         if self.dragging {

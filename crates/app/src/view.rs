@@ -84,6 +84,9 @@ fn word_fits(word: &str, lower: &str, e: &Entry, r: &Reading) -> bool {
         return true;
     }
     let Some(a) = e.status.ready() else { return false };
+    if a.tags.as_ref().is_some_and(|t| t.mentions(lower)) {
+        return true;
+    }
     if lower.len() >= 3 && (r.kind(a).label().to_ascii_lowercase().starts_with(lower) || a.form().label().to_ascii_lowercase().starts_with(lower)) {
         return true;
     }
