@@ -29,4 +29,4 @@ To add a measurement, compute it in `Engine::describe`, carry it through `Eviden
 
 The website links to the newest GitHub release, which needs files with exactly these names: `Needle-windows-x64.zip`, `Needle-macos.dmg` and `Needle-linux-x64.tar.gz`.
 
-`packaging/dmg.py` builds the macOS one from `Needle.app`, on any system, with the backdrop and icon places people see when they open it.
+`packaging/dmg.py` builds the macOS one from `Needle.app`, on any system, with the backdrop and icon places people see when they open it. Sign the whole app first, if only ad hoc (`rcodesign sign Needle.app`, or `codesign --force --sign - Needle.app` on a Mac). Without that, macOS forgets which folders Needle may read and asks at every start.
