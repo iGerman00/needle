@@ -201,13 +201,3 @@ fn dome(p: &Painter, c: Pos2, r: f32, top: Color32, bottom: Color32) {
     }
     p.add(Shape::mesh(m));
 }
-
-/// Swell a freshly opened popup out of the button it belongs to.
-pub fn pop<R>(m: &mut Motion, button: &Response, shown: Option<egui::InnerResponse<R>>) {
-    let Some(shown) = shown else { return };
-    let layer = shown.response.layer_id;
-    let size = m.from(("pop", layer.id), 0.8, 1.0, Feel(27.0, 0.62));
-    let rect = shown.response.rect;
-    let from = pos2(button.rect.center().x.clamp(rect.left(), rect.right()), if rect.center().y > button.rect.center().y { rect.top() } else { rect.bottom() });
-    button.ctx.set_transform_layer(layer, egui::emath::TSTransform::new(from.to_vec2() * (1.0 - size), size));
-}

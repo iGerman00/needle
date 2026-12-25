@@ -166,6 +166,7 @@ impl App {
         let id = self.rows[i];
         let Some(e) = self.entry(id) else { return };
         let (path, name, status) = (e.path.clone(), e.name.clone(), e.status.clone());
+        self.glyphs.look(&name);
         let r = ui.interact(rect, egui::Id::unique(("row", id)), Sense::click_and_drag());
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.selected == Some(id), &name));
         let hover = self.motion.to(("row hover", id), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);

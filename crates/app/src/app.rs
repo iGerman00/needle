@@ -19,6 +19,8 @@ use crate::page::Page;
 use crate::player::Player;
 use crate::settings::{self, Effort, Settings};
 use crate::card::Cover;
+use crate::genie::Genie;
+use crate::glyphs::Glyphs;
 use crate::deck::{self, Record, Turntable};
 use crate::stage::{self, Change, Ghost};
 use crate::theme::{self, *};
@@ -65,8 +67,6 @@ pub struct App {
     dirty: bool,
     results_changed: bool,
     pub paused: bool,
-    wide_fonts: bool,
-    pub checked_names: usize,
     message: Option<(String, Instant)>,
     silent_since: Option<Instant>,
     last_save: Instant,
@@ -95,6 +95,8 @@ pub struct App {
     held: bool,
     /// Folder numbers that are really files added on their own.
     pub singles: BTreeSet<usize>,
+    pub genie: Genie,
+    pub glyphs: Glyphs,
     pub table: Turntable,
     /// The one on an empty page.
     idle_table: Turntable,
@@ -172,8 +174,6 @@ impl App {
             dirty: true,
             results_changed: false,
             paused: false,
-            wide_fonts: false,
-            checked_names: 0,
             message,
             silent_since: None,
             last_save: Instant::now(),
@@ -196,6 +196,8 @@ impl App {
             choice: None,
             held: false,
             singles: BTreeSet::new(),
+            genie: Genie::default(),
+            glyphs: Glyphs::default(),
             table: Turntable::default(),
             idle_table: Turntable::default(),
             cover: Cover::default(),
@@ -541,7 +543,6 @@ impl App {
         self.filter.single = false;
         self.rows.clear();
         self.names.clear();
-        self.checked_names = 0;
         self.dirty = true;
     }
 
@@ -730,7 +731,7 @@ impl App {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
             let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_popup(ui));
-            deck::pop(&mut self.motion, &r, shown);
+            self.genie.pop(&mut self.motion, &r, shown);
             let compact = ui.ctx().content_rect().width() < settings::WIDE;
             let name = if compact { "Full window" } else { "Small window" };
             if widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), name, false, LAMP, if compact { icons::grow } else { icons::shrink }).clicked() {
@@ -764,7 +765,7 @@ impl App {
                 self.dirty = true;
             }
         });
-        deck::pop(&mut self.motion, &r, shown);
+        self.genie.pop(&mut self.motion, &r, shown);
 
         let label = match self.filter.tempo {
             Some((a, b)) if a == b => format!("{a} BPM"),
@@ -773,7 +774,7 @@ impl App {
         };
         let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(72.0), 32.0), &label, self.filter.tempo.is_some(), LAMP);
         let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| self.tempo_menu(ui));
-        deck::pop(&mut self.motion, &r, shown);
+        self.genie.pop(&mut self.motion, &r, shown);
 
         if self.filter.narrows() || self.like.is_some() {
             let r = widgets::lamp_button(ui, &mut self.motion, vec2(74.0, 32.0), "Show all", false, LAMP).on_hover_text("Clear every filter (Esc)");
@@ -950,6 +951,7 @@ impl App {
                     continue;
                 }
                 let name = root.path.file_name().map_or_else(|| root.path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                self.glyphs.look(&name);
                 let on = self.filter.root == Some(id);
                 let count = if root.missing { "offline".into() } else { grouped(root.files) };
                 let (r, x) = self.side_row(ui, ("root", id), &name, &count, on, true, !root.missing);
@@ -1215,15 +1217,8 @@ impl eframe::App for App {
         if self.results_changed {
             ctx.request_repaint_after(Duration::from_millis(260));
         }
-        // Load the large fonts only once a name needs them.
-        if !self.wide_fonts {
-            let fresh = &self.lib.entries[self.checked_names.min(self.lib.entries.len())..];
-            if fresh.iter().any(|e| e.name.chars().any(|c| ('\u{2E80}'..'\u{FE00}').contains(&c))) {
-                self.wide_fonts = true;
-                install_fonts(ctx, true);
-            }
-            self.checked_names = self.lib.entries.len();
-        }
+        self.glyphs.look(&self.filter.text);
+        self.glyphs.tend(ctx);
         if self.loop_open
             && let Some((e, Some(a))) = self.current()
         {

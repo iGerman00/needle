@@ -68,6 +68,7 @@ impl Cover {
 impl App {
     /// Slides out of a slot when a sound with something to say is selected.
     pub fn tag_card(&mut self, ui: &mut Ui, width: f32, path: &Path, tags: &Tags) {
+        [&tags.title, &tags.artist, &tags.album, &tags.genre, &tags.label, &tags.composer, &tags.comment].into_iter().flatten().for_each(|t| self.glyphs.look(t));
         let mut lines: Vec<(&str, &String, bool)> = Vec::new();
         for (name, value, finds) in [
             ("Artist", &tags.artist, true),

@@ -31,7 +31,6 @@ pub struct Page {
     pub counts: [usize; Kind::ALL.len()],
     pub form_counts: [usize; 3],
     pub paused: bool,
-    pub checked_names: usize,
     pub singles: BTreeSet<usize>,
 }
 
@@ -50,7 +49,6 @@ impl Page {
             counts: [0; Kind::ALL.len()],
             form_counts: [0; 3],
             paused: false,
-            checked_names: 0,
             singles: BTreeSet::new(),
         }
     }
@@ -72,7 +70,6 @@ impl App {
         swap(&mut self.counts, &mut a.counts);
         swap(&mut self.form_counts, &mut a.form_counts);
         swap(&mut self.paused, &mut a.paused);
-        swap(&mut self.checked_names, &mut a.checked_names);
         swap(&mut self.singles, &mut a.singles);
         self.settings.checking = !self.settings.checking;
         self.redraw_list();

@@ -82,7 +82,7 @@ pub struct Surface {
 
 impl Surface {
     pub fn install(ctx: &egui::Context) -> Self {
-        install_fonts(ctx, false);
+        install_fonts(ctx, &[]);
         let mut style = egui::Style { visuals: egui::Visuals::dark(), ..Default::default() };
         let v = &mut style.visuals;
         v.panel_fill = PLATE;
@@ -190,33 +190,16 @@ fn grain() -> ColorImage {
     ColorImage::new([GRAIN, GRAIN], pixels)
 }
 
-/// `wide` also loads a system font for Chinese, Japanese and Korean names. They
-/// are tens of megabytes, so only when such a name turns up.
-pub fn install_fonts(ctx: &egui::Context, wide: bool) {
+/// Text, then legends.
+pub const BUNDLED: [&[u8]; 2] = [include_bytes!("../assets/FiraSans-Regular.otf"), include_bytes!("../assets/RobotoCondensed-Medium.ttf")];
+
+/// `extras` stand in, in order, for characters the built-in fonts lack.
+pub fn install_fonts(ctx: &egui::Context, extras: &[(String, Arc<FontData>)]) {
     let mut f = FontDefinitions::empty();
-    let mut add = |name: &str, data: FontData| {
-        f.font_data.insert(name.into(), Arc::new(data));
-    };
-    add("body", FontData::from_static(include_bytes!("../assets/FiraSans-Regular.otf")));
-    add("legend", FontData::from_static(include_bytes!("../assets/RobotoCondensed-Medium.ttf")));
-    let mut tail = Vec::new();
-    if wide {
-        const PLACES: &[&str] = &[
-            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/PingFang.ttc",
-            "C:\\Windows\\Fonts\\msyh.ttc",
-            "C:\\Windows\\Fonts\\YuGothR.ttc",
-            "C:\\Windows\\Fonts\\malgun.ttf",
-        ];
-        for (i, bytes) in PLACES.iter().filter_map(|p| std::fs::read(p).ok()).take(2).enumerate() {
-            let name = format!("wide{i}");
-            add(&name, FontData::from_owned(bytes));
-            tail.push(name);
-        }
-    }
+    f.font_data.insert("body".into(), Arc::new(FontData::from_static(BUNDLED[0])));
+    f.font_data.insert("legend".into(), Arc::new(FontData::from_static(BUNDLED[1])));
+    f.font_data.extend(extras.iter().cloned());
+    let tail: Vec<String> = extras.iter().map(|e| e.0.clone()).collect();
     let family = |first: &str, second: &str| [first.to_string(), second.to_string()].into_iter().chain(tail.clone()).collect::<Vec<_>>();
     f.families.insert(FontFamily::Proportional, family("body", "legend"));
     f.families.insert(FontFamily::Monospace, family("legend", "body"));

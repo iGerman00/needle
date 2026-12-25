@@ -7,7 +7,6 @@ use eframe::egui::{self, RichText, Ui, vec2};
 use needle_core::{Analysis, Fix, Form, Key, Kind, key::note_name};
 
 use crate::app::{App, show_bpm};
-use crate::deck;
 use crate::theme::*;
 use crate::widgets;
 
@@ -120,7 +119,7 @@ impl App {
             }
             self.undo(ui, id, 268.0, a.fix.key.is_some() || a.fix.note.is_some(), |f| (f.key, f.note) = (None, None));
         });
-        deck::pop(&mut self.motion, r, shown);
+        self.genie.pop(&mut self.motion, r, shown);
     }
 
     pub fn tempo_fix_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
@@ -162,7 +161,7 @@ impl App {
             }
             self.undo(ui, id, 222.0, a.fix.bpm.is_some(), |f| f.bpm = None);
         });
-        deck::pop(&mut self.motion, r, shown);
+        self.genie.pop(&mut self.motion, r, shown);
     }
 
     pub fn type_menu(&mut self, r: &egui::Response, id: u32, a: &Analysis) {
@@ -189,7 +188,7 @@ impl App {
             });
             self.undo(ui, id, 270.0, a.fix.kind.is_some() || a.fix.form.is_some(), |f| (f.kind, f.form) = (None, None));
         });
-        deck::pop(&mut self.motion, r, shown);
+        self.genie.pop(&mut self.motion, r, shown);
     }
 }
 

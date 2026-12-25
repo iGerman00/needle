@@ -5,6 +5,8 @@ mod card;
 mod correct;
 mod deck;
 mod desktop;
+mod genie;
+mod glyphs;
 mod list;
 mod motion;
 mod page;

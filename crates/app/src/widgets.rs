@@ -88,13 +88,19 @@ pub mod icons {
         }
     }
 
+    /// Two arrows chasing each other round a loop, one the other turned half round.
     pub fn repeat(p: &Painter, c: Pos2, ink: Color32) {
-        let s = Stroke::new(1.6, ink);
-        let arc = |a: f32, b: f32| (0..=14).map(|i| { let t = a + (b - a) * i as f32 / 14.0; c + 5.6 * vec2(t.cos(), t.sin()) }).collect::<Vec<_>>();
-        p.line(arc(-0.25 * PI, 0.8 * PI), s);
-        p.line(arc(0.95 * PI, 1.55 * PI), s);
-        let tip = c + vec2(3.9, -4.2);
-        p.add(Shape::convex_polygon(vec![tip + vec2(-4.2, -1.6), tip + vec2(1.6, -2.4), tip + vec2(0.4, 3.0)], ink, Stroke::NONE));
+        for way in [1.0, -1.0] {
+            let at = |x: f32, y: f32| c + way * vec2(x, y);
+            let mut line = vec![at(-6.5, 1.2)];
+            line.extend((0..=8).map(|i| {
+                let a = PI + i as f32 / 8.0 * PI / 2.0;
+                at(-3.3 + 3.2 * a.cos(), -0.6 + 3.2 * a.sin())
+            }));
+            line.push(at(2.6, -3.8));
+            p.line(line, Stroke::new(1.7, ink));
+            p.add(Shape::convex_polygon(vec![at(2.2, -7.0), at(6.6, -3.8), at(2.2, -0.6)], ink, Stroke::NONE));
+        }
     }
 
     pub fn sliders(p: &Painter, c: Pos2, ink: Color32) {
