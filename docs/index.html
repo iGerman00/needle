@@ -60,9 +60,10 @@
 
     <ul class="well list"><li class="pick" id="pick" role="presentation"></li><li><button type="button" class="row" data-i="0" aria-pressed="false"><span class="name">sad keys late night</span><span class="key"><i class="cap" data-cam="2A"></i>D#m</span><span class="bpm">84</span></button></li><li><button type="button" class="row" data-i="1" aria-pressed="false"><span class="name">arp USE THIS ONE</span><span class="key"><i class="cap" data-cam="12A"></i>C#m</span><span class="bpm">138</span></button></li><li><button type="button" class="row" data-i="2" aria-pressed="false"><span class="name">guitar thing v7</span><span class="key"><i class="cap" data-cam="10B"></i>D</span><span class="bpm">96</span></button></li><li><button type="button" class="row" data-i="3" aria-pressed="false"><span class="name">break chopped lol</span><span class="key"></span><span class="bpm">172</span></button></li><li><button type="button" class="row" data-i="4" aria-pressed="false"><span class="name">bass idk</span><span class="key"><i class="cap" data-cam="9A"></i>Em</span><span class="bpm">110</span></button></li><li><button type="button" class="row" data-i="5" aria-pressed="false"><span class="name">house beat mixdown2</span><span class="key"></span><span class="bpm">124</span></button></li></ul>
 
-    <div class="now" aria-hidden="true">
-      <div class="well wave" id="wave"></div>
-      <canvas class="record" id="record"></canvas>
+    <div class="now">
+      <button type="button" class="button play" id="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="tri" d="M6 4l10 6-10 6z"/><path class="bars" d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z"/></svg></button>
+      <div class="well wave" id="wave" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+      <canvas class="record" id="record" aria-hidden="true"></canvas>
     </div>
 
     <div class="readout" id="readout">

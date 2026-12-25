@@ -72,7 +72,7 @@
 
   // Nothing here makes a sound: time moves on, and the needle jumps to made-up levels
   // on the beat.
-  let at = 0, time = 0, running = false, last = 0, seen = false, turn = 0, color = CAP;
+  let at = 0, time = 0, playing = !still.matches, running = false, last = 0, seen = false, turn = 0, color = CAP;
   let beatSeen = -1, accent = 1;
   function level() {
     const beat = time * tracks[at].bpm / 60, n = Math.floor(beat);
@@ -103,11 +103,12 @@
   }
 
   function draw() {
-    const t = tracks[at], live = seen || still.matches;
-    const part = still.matches ? 0 : time / t.length;
+    const t = tracks[at], live = playing && seen;
+    const part = time / t.length, percent = Math.round(part * 100);
+    if (+$("wave").getAttribute("aria-valuenow") !== percent) $("wave").setAttribute("aria-valuenow", percent);
 
     const vu = level();
-    const x = to("needle", still.matches ? 0.6 : live ? Math.min(10 ** ((vu - 3) / 20), 1.03) : -0.045, NEEDLE, -0.045);
+    const x = to("needle", !live ? -0.045 : still.matches ? 0.6 : Math.min(10 ** ((vu - 3) / 20), 1.03), NEEDLE, -0.045);
     $("hand").setAttribute("transform", `rotate(${(clamp(x, -0.06, 1.06) - 0.5) * 89.4} 152 156.5)`);
     const bulb = clamp(to("bulb", live ? 1 : 0, [9, 1], 0));
     $("paper").style.fill = rgb(mix(PAPER.map((c) => c / 2), PAPER, 0.25 + 0.75 * bulb));
@@ -136,7 +137,7 @@
     const digits = String(t.bpm).padStart(3, " ") + "0";
     wheels.forEach((w, i) => { w.style.transform = `translateY(${-38 * (to("digit" + i, digits[i] === " " ? -1 : +digits[i], [15 - i, 0.74], -1) + 1)}px)`; });
 
-    drawRecord(live && !still.matches, live ? part : null);
+    drawRecord(live && !still.matches, live || time > 0.001 ? part : null);
     const out = to("card", 1, SMOOTH, 0);
     $("tag").style.transform = `translateY(${(out - 1) * 108}%)`;
   }
@@ -233,7 +234,7 @@
   function place() {
     const h = hero.getBoundingClientRect(), pitch = document.querySelector(".pitch").getBoundingClientRect(), side = box.getBoundingClientRect();
     const beside = pitch.right < side.left && side.bottom - pitch.bottom > BIN.height + 50;
-    return { x: pitch.left - h.left + BIN.top + 6, y: beside ? side.bottom - h.top - 4 : h.height - 18 };
+    return { x: pitch.left - h.left + BIN.top + (beside ? 6 : 20), y: beside ? side.bottom - h.top - 4 : h.height - 18 };
   }
 
   function toss() {
@@ -458,8 +459,9 @@
   let painted = false, aloft = false;
   function litter() {
     if (!balls.length && !binUp && !painted && !aloft) return;
-    const W = hero.clientWidth, H = hero.clientHeight, c = sharp($("litter"), W, H), bin = place();
-    c.clearRect(0, 0, W, H);
+    const EDGE = 60, W = hero.clientWidth, H = hero.clientHeight, c = sharp($("litter"), W + EDGE, H), bin = place();
+    c.clearRect(0, 0, W + EDGE, H);
+    c.translate(EDGE, 0);
     // Each ball decides for itself, as one may fill the bin for the next.
     for (const b of balls) if (!b.rest && !b.loose) fall(b, bin);
     const many = balls.filter((b) => !b.rest && !b.loose).length > 4;
@@ -483,7 +485,7 @@
       if (many && b.time > FROM + FOR + 0.1) freeze(b);
       const crumpled = ease((b.time - FROM) / FOR);
       c.save();
-      if (b.time < THROWN) { c.beginPath(); c.rect(0, b.from, W, H); c.clip(); }
+      if (b.time < THROWN) { c.beginPath(); c.rect(-EDGE, b.from, W + EDGE, H); c.clip(); }
       if (crumpled) shadow(c, b, crumpled);
       if (b.still) stamp(c, b); else crumple(c, b);
       c.restore();
@@ -515,7 +517,7 @@
     dt = clamp((now - last) / 1000, 0, 0.05);
     last = now;
     moving = false;
-    if (seen && !still.matches) {
+    if (seen && playing) {
       time += dt;
       if (time >= tracks[at].length) show((at + 1) % tracks.length);
       moving = true;
@@ -528,13 +530,56 @@
 
   $("bin").addEventListener("click", burst);
   $("bin").addEventListener("pointerenter", () => { knock(0.9, 0); wake(); });
-  rows.forEach((row, i) => row.addEventListener("click", () => { if (i !== at) show(i); }));
+  rows.forEach((row, i) => row.addEventListener("click", () => {
+    if (i === at) return play(!playing);
+    show(i);
+    play(true);
+  }));
+
+  function play(on) {
+    playing = on;
+    box.classList.toggle("on", on);
+    $("play").setAttribute("aria-label", on ? "Pause" : "Play");
+    wake();
+  }
+  for (const id of ["play", "record"]) $(id).addEventListener("click", () => play(!playing));
+
+  // As in the app, a click plays from there, and dragging moves without starting it.
+  function seek(part) {
+    time = clamp(part, 0, 0.999) * tracks[at].length;
+    beatSeen = -1;
+    wake();
+  }
+  const wave = $("wave");
+  let held = null;
+  const under = (e) => { const r = wave.getBoundingClientRect(); return (e.clientX - r.left - 10) / (r.width - 20); };
+  wave.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    held = { x: e.clientX, moved: false };
+    wave.setPointerCapture(e.pointerId);
+    seek(under(e));
+  });
+  wave.addEventListener("pointermove", (e) => {
+    if (!held) return;
+    held.moved ||= Math.abs(e.clientX - held.x) > 4;
+    seek(under(e));
+  });
+  wave.addEventListener("pointerup", () => { if (held && !held.moved) play(true); held = null; });
+  wave.addEventListener("pointercancel", () => { held = null; });
+  wave.addEventListener("keydown", (e) => {
+    const part = time / tracks[at].length;
+    const go = { ArrowLeft: part - 0.05, ArrowDown: part - 0.05, ArrowRight: part + 0.05, ArrowUp: part + 0.05, Home: 0, End: 0.999 }[e.key];
+    if (go === undefined) return;
+    e.preventDefault();
+    seek(go);
+  });
   addEventListener("resize", () => { printCard(tracks[at].card); springs.card = { x: 1, v: 0 }; delete springs.pick; wake(); });
   still.addEventListener("change", wake);
 
   // It stops while scrolled out of view. The card needs its lettering first.
   Promise.allSettled(['15px "Fira Sans"', '500 12px "Roboto Condensed"'].map((f) => document.fonts.load(f))).then(() => {
     show(0);
+    play(playing);
     // Halfway in, so the first throw is not long in coming.
     time = tracks[0].length / 2;
     new IntersectionObserver((all) => { seen = all.at(-1).isIntersecting; wake(); }).observe(box);
