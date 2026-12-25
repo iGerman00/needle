@@ -179,15 +179,28 @@ def right(kind, said, truth):
     return (t, m) == (tt, tm), (t, m) == (tt, tm) or m == tm and steps in (5, 7) or relative
 
 
+def folded(pairs):
+    """The score with every answer moved by octaves into one range, the best one for this detector.
+    What remains is how well it hears the beat, without its choice between half and double."""
+    def into(bpm, low):
+        while bpm < low:
+            bpm *= 2
+        while bpm >= 2 * low:
+            bpm /= 2
+        return bpm
+    return max(sum(bool(said) and right("bpm", into(said, low), truth)[0] for said, truth in pairs) for low in range(60, 125)) / len(pairs)
+
+
 def show(sounds, answers):
     for kind, title, near in (("bpm", "Tempo, within 4%", "or half, double"), ("key", "Key", "or compatible")):
         rows = [(s, a[kind]) for s, a in zip(sounds, answers) if s[kind]]
         if not rows:
             continue
-        print(f"\n{title}: {len(rows)} sounds\n{'':32}{'right':>8}{near:>18}")
+        print(f"\n{title}: {len(rows)} sounds\n{'':32}{'right':>8}{near:>18}{'one octave' if kind == 'bpm' else '':>14}")
         for name in rows[0][1]:
             marks = [right(kind, a.get(name), s[kind]) for s, a in rows]
-            print(f"{name:32}{sum(m[0] for m in marks) / len(rows):8.1%}{sum(m[1] for m in marks) / len(rows):18.1%}")
+            octave = f"{folded([(a.get(name), s[kind]) for s, a in rows]):14.1%}" if kind == "bpm" else ""
+            print(f"{name:32}{sum(m[0] for m in marks) / len(rows):8.1%}{sum(m[1] for m in marks) / len(rows):18.1%}{octave}")
 
 
 def save(path, sounds, answers):

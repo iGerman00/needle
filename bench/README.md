@@ -12,6 +12,18 @@ Needle next to [Essentia](https://essentia.upf.edu), [Beat This!](https://github
 
 The lead of Essentia over Needle in keys is small enough to be chance. Every single answer is in [giantsteps.csv](giantsteps.csv).
 
+## Where the tempo lead comes from
+
+Needle nearly always answers between 94 and 188 BPM. That suits dance music, and so this test. Slow tracks mostly come out at double their tempo:
+
+| True tempo | Tracks | Needle | Beat This! |
+|---|---|---|---|
+| Under 100 BPM | 60 | 15% | 73% |
+| 100 to 150 | 419 | 99% | 89% |
+| 150 and up | 182 | 95% | 84% |
+
+Moving the answers of each detector into the one octave that suits it best takes that advantage away. Needle then scores 90%, Beat This! 87%, Essentia 82% (`PercivalBpmEstimator`) and librosa 48%. Much of the distance to Essentia is the choice between half and double, and not a better ear for the beat.
+
 ## Run it yourself
 
 You need Python 3.12, ffmpeg, and Needle built with `cargo build --release`. Run these in this folder.
