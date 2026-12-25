@@ -3,10 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod bell;
 pub mod link;
 pub mod quick;
+pub mod tray;
 #[cfg(target_os = "linux")]
 mod kde;
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(target_os = "linux")]
@@ -109,6 +113,11 @@ mod linux {
             matches!(self.back, Back::Wayland(_))
         }
 
+        /// Whether the desktop has its own way of hiding, now done.
+        pub fn hide(&self) -> bool {
+            false
+        }
+
         /// Must run while the window still exists.
         pub fn close(&mut self) {
             self.back = Back::None;
@@ -148,7 +157,16 @@ mod other {
         }
 
         pub fn raiser(&self) -> impl Fn(Option<String>) + Send + Sync + 'static {
-            |_| {}
+            |_| {
+                #[cfg(target_os = "macos")]
+                mac::show();
+            }
+        }
+
+        pub fn hide(&self) -> bool {
+            #[cfg(target_os = "macos")]
+            mac::hide();
+            cfg!(target_os = "macos")
         }
 
         pub fn is_wayland(&self) -> bool {

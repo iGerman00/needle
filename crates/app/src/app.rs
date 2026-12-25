@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,6 +11,8 @@ use needle_core::{Analysis, Form, Kind, Notation};
 use needle_library::{Entry, Library, export};
 
 use crate::correct::Taps;
+use crate::desktop::bell::{Ask, Bell, Order};
+use crate::desktop::tray::{self, Tray};
 use crate::desktop::{self, Desktop, News, link, quick};
 use crate::motion::{Motion, QUICK, SMOOTH};
 use crate::page::Page;
@@ -75,9 +76,11 @@ pub struct App {
     let_go: bool,
     /// Select this sound as soon as it is listed.
     pub sought: Option<PathBuf>,
-    /// Calls from a second start, and whether Needle was already in front.
-    calls: Receiver<(link::Call, bool)>,
-    focused: Arc<AtomicBool>,
+    bell: Arc<Bell>,
+    orders: Receiver<Order>,
+    tray: Option<Tray>,
+    /// Closing really means it this time.
+    quitting: bool,
     /// Brought up by the quick key: Escape puts it away again.
     called: bool,
     /// Walking the list from the search box, where Space plays instead of typing.
@@ -112,26 +115,17 @@ impl App {
         }
         let ctx = cc.egui_ctx.clone();
         let desktop = Desktop::new(cc, Arc::new(move || ctx.request_repaint()));
-        let (tx, calls) = channel();
-        let focused = Arc::new(AtomicBool::new(true));
+        let (tx, orders) = channel();
+        let bell = Arc::new(Bell::new(desktop.raiser(), tx, cc.egui_ctx.clone()));
         if let Some(listener) = listener {
-            let (raise, focused, ctx) = (desktop.raiser(), focused.clone(), cc.egui_ctx.clone());
+            let bell = bell.clone();
             std::thread::spawn(move || {
                 loop {
-                    let Some(mut call) = listener.next() else {
+                    let Some(call) = listener.next() else {
                         std::thread::sleep(Duration::from_millis(50));
                         continue;
                     };
-                    let in_front = focused.load(Relaxed);
-                    if !in_front || !call.paths.is_empty() {
-                        raise(call.token.take());
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    }
-                    if tx.send((call, in_front)).is_err() {
-                        return;
-                    }
-                    ctx.request_repaint();
+                    bell.ring(Ask::Call(call.paths), call.token);
                 }
             });
         }
@@ -177,8 +171,10 @@ impl App {
             dragging: false,
             let_go: false,
             sought: None,
-            calls,
-            focused,
+            bell,
+            orders,
+            tray: None,
+            quitting: false,
             called: false,
             auditioning: false,
             watch: None,
@@ -193,6 +189,9 @@ impl App {
         }
         if app.settings.quick_key && way == quick::Way::Ourselves {
             app.watch_keys();
+        }
+        if app.settings.tray {
+            app.show_tray();
         }
         app.turn_to(checking);
         app.take_in(extra);
@@ -226,10 +225,8 @@ impl App {
     }
 
     fn watch_keys(&mut self) {
-        // Goes through the front door, exactly as starting Needle again would.
-        match quick::Watch::start(|| {
-            let _ = link::claim(&link::Call::default());
-        }) {
+        let bell = self.bell.clone();
+        match quick::Watch::start(move || bell.ring(Ask::Call(Vec::new()), None)) {
             Ok(w) => self.watch = Some(w),
             Err(e) => {
                 self.settings.quick_key = false;
@@ -238,23 +235,51 @@ impl App {
         }
     }
 
-    /// Someone started Needle again, or pressed the quick key.
-    fn answer(&mut self, call: link::Call, was_in_front: bool, ctx: &egui::Context) {
-        if call.paths.is_empty() && was_in_front {
-            self.put_away(ctx);
-            return;
+    fn show_tray(&mut self) {
+        match Tray::new(self.bell.clone()) {
+            Ok(t) => self.tray = Some(t),
+            Err(e) => self.say(format!("Could not show the {} icon: {e}", tray::PLACE)),
         }
-        self.called = true;
-        self.take_in(call.paths);
-        self.focus_search(ctx);
+    }
+
+    fn follow(&mut self, order: Order, ctx: &egui::Context) {
+        match order {
+            Order::Show(paths) => {
+                self.called = true;
+                self.take_in(paths);
+                self.focus_search(ctx);
+            }
+            Order::PutAway => self.put_away(ctx),
+            Order::ChooseFiles => {
+                self.turn_to(true);
+                self.choose_files(ctx);
+            }
+            Order::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 
     /// Out of sight and quiet, picking up where it was when called again.
     fn put_away(&mut self, ctx: &egui::Context) {
+        self.hide(ctx, egui::ViewportCommand::Minimized(true));
+    }
+
+    fn hide(&mut self, ctx: &egui::Context, how: egui::ViewportCommand) {
         if self.player.playing() {
             self.player.toggle();
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        let by_desktop = self.desktop.hide();
+        self.bell.put_away(!by_desktop && how == egui::ViewportCommand::Visible(false));
+        if !by_desktop {
+            ctx.send_viewport_cmd(how);
+        }
+    }
+
+    /// A Wayland window cannot hide without closing, so there closing always quits.
+    fn can_stay(&self) -> bool {
+        self.tray.is_some() && !self.desktop.is_wayland()
     }
 
     fn focus_search(&mut self, ctx: &egui::Context) {
@@ -684,7 +709,7 @@ impl App {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
-            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_menu(ui));
+            egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_popup(ui));
             let compact = ui.ctx().content_rect().width() < settings::WIDE;
             let name = if compact { "Full window" } else { "Small window" };
             if widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), name, false, LAMP, if compact { icons::grow } else { icons::shrink }).clicked() {
@@ -770,6 +795,13 @@ impl App {
         }
     }
 
+    /// The small window can be shorter than the settings.
+    fn settings_popup(&mut self, ui: &mut Ui) {
+        let room = ui.ctx().content_rect().bottom() - ui.max_rect().top() - 12.0;
+        let room = room.max(120.0);
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| self.settings_menu(ui));
+    }
+
     fn settings_menu(&mut self, ui: &mut Ui) {
         ui.set_width(292.0);
         ui.spacing_mut().item_spacing.y = 8.0;
@@ -808,6 +840,15 @@ impl App {
             self.keep_on_top(ui.ctx());
         }
         self.quick_key_setting(ui);
+        if ui.checkbox(&mut self.settings.tray, format!("Show in the {}", tray::PLACE)).on_hover_text("Click the icon to call up Needle, and again to put it away.").changed() {
+            self.tray = None;
+            if self.settings.tray {
+                self.show_tray();
+            }
+        }
+        if self.can_stay() {
+            ui.checkbox(&mut self.settings.stay, "Keep running when closed").on_hover_text(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
+        }
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             let n = self.library().fix_count();
@@ -1085,6 +1126,22 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Also runs while the window is hidden, when nothing is drawn.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let (in_front, closing) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.focused == Some(true) && v.minimized != Some(true), v.close_requested())
+        });
+        self.bell.in_front(in_front);
+        if closing && !self.quitting && self.settings.stay && self.can_stay() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide(ctx, egui::ViewportCommand::Visible(false));
+        }
+        while let Ok(order) = self.orders.try_recv() {
+            self.follow(order, ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
@@ -1129,10 +1186,6 @@ impl eframe::App for App {
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
-        }
-        self.focused.store(ctx.input(|i| i.viewport().focused.unwrap_or(false)), Relaxed);
-        while let Ok((call, was_in_front)) = self.calls.try_recv() {
-            self.answer(call, was_in_front, ctx);
         }
         while let Some(news) = self.desktop.news() {
             match news {

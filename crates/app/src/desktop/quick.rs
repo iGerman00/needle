@@ -1,6 +1,7 @@
 //! The quick key: Ctrl+Alt+N from anywhere brings Needle up, ready to search.
 
-pub const KEYS: &str = if cfg!(target_os = "macos") { "⌃⌥N" } else { "Ctrl+Alt+N" };
+/// In words, as the font has no signs for the Mac keys.
+pub const KEYS: &str = if cfg!(target_os = "macos") { "Control+Option+N" } else { "Ctrl+Alt+N" };
 
 /// Who watches the keyboard for us.
 #[derive(Clone, Copy, PartialEq, Eq)]

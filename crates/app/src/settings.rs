@@ -53,6 +53,9 @@ pub struct Settings {
     pub on_top: bool,
     /// Watch for the quick key while running, where the desktop does not do it for us.
     pub quick_key: bool,
+    pub tray: bool,
+    /// Closing the window only hides it.
+    pub stay: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +75,8 @@ impl Default for Settings {
             checking: false,
             on_top: false,
             quick_key: false,
+            tray: true,
+            stay: false,
         }
     }
 }

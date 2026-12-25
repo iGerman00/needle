@@ -39,6 +39,8 @@ Needle has two tabs.
 
 Turn on **Call up with Ctrl+Alt+N** in Settings. The key brings Needle to the front with the cursor in the search box; pressing it again, or Esc, puts it away. The button beside Settings switches to a small window that fits next to a DAW.
 
+The tray icon (menu bar on macOS) does the same with a click; its menu can also open files to check, or quit. To have the icon keep Needle ready after you close the window, turn on **Keep running when closed**. Wayland has no way to hide a window, so that setting is not offered there.
+
 On KDE the key also starts Needle when it is closed. On Windows, macOS and other X11 desktops it works while Needle is running. On other Wayland desktops, bind a key to the command `needle` in the system settings: a second start calls up the first window.
 
 ### Corrections and where things are kept

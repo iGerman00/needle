@@ -1,0 +1,26 @@
+// Filled in by build.rs.
+
+1 ICON "ICON_FILE"
+
+1 VERSIONINFO
+FILEVERSION     VERSION_NUMBERS
+PRODUCTVERSION  VERSION_NUMBERS
+FILEOS          0x40004
+FILETYPE        0x1
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904b0"
+        {
+            VALUE "FileDescription", "Needle"
+            VALUE "ProductName", "Needle"
+            VALUE "OriginalFilename", "Needle.exe"
+            VALUE "FileVersion", "VERSION_TEXT"
+            VALUE "ProductVersion", "VERSION_TEXT"
+        }
+    }
+    BLOCK "VarFileInfo"
+    {
+        VALUE "Translation", 0x409, 1200
+    }
+}
