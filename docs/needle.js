@@ -202,11 +202,12 @@
   // The turntable (crates/app/src/deck.rs).
   let platter = 0;
   function drawRecord(spinning, part) {
-    const c = sharp($("record"), 76, 60), r = 25, m = [29, 32];
+    // The canvas is larger than its place on the page, so that the shadow fits.
+    const c = sharp($("record"), 92, 80), r = 25, m = [37, 40];
     platter = (platter + to("platter", spinning ? (jam ? -26 : 3.49) : 0, [7, 1], 0) * dt) % TAU;
     const dot = (x, y, r, fill) => { c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = fill; c.fill(); };
     const line = (a, b, width, stroke) => { c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.lineWidth = width; c.strokeStyle = stroke; c.stroke(); };
-    c.clearRect(0, 0, 76, 60);
+    c.clearRect(0, 0, 92, 80);
     c.shadowColor = "rgb(0 0 0 / .5)"; c.shadowBlur = 9; c.shadowOffsetY = 3;
     dot(...m, r + 2, "#838786");
     c.shadowColor = "transparent";
