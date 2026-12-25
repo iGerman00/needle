@@ -226,7 +226,9 @@
   const BIN = { top: 52, bottom: 39, height: 100 };
   // Where paper comes to rest, from the middle of the bottom.
   const HEAP = [[-13, -28], [14, -29], [-3, -58], [18, -76], [-17, -84]];
-  let binUp = false, clearing = 0;
+  // Enough for anyone's clicking; past it the oldest ball in the air makes way.
+  const MOST = 60;
+  let binUp = false;
 
   function place() {
     const h = hero.getBoundingClientRect(), pitch = document.querySelector(".pitch").getBoundingClientRect(), side = box.getBoundingClientRect();
@@ -235,9 +237,10 @@
   }
 
   function toss() {
-    if (!printed || still.matches || (springs.card?.x ?? 0) < 0.6 || balls.filter((b) => !b.rest).length >= 4) return;
+    if (!printed || still.matches) return;
     const h = hero.getBoundingClientRect(), r = $("tag").getBoundingClientRect();
     const w = r.width, tall = r.height, x = r.left - h.left, y = r.top - h.top;
+    const slot = box.querySelector(".slip").getBoundingClientRect().top - h.top + 3;
     const nx = Math.max(Math.ceil(w / PATCH), 2), ny = Math.max(Math.ceil(tall / PATCH), 2);
     const radius = Math.sqrt(w * tall) * 0.14, chance = [], folded = [];
     for (let i = 0; i < (nx + 1) * (ny + 1); i++) {
@@ -249,7 +252,9 @@
       const reach = radius * (0.62 + 0.38 * chance[i]) * Math.sqrt(Math.min(length, 1)) / length;
       folded.push(d.map((k) => k * reach));
     }
-    balls.push({ sheet: printed, w, tall, left: x, top: y, nx, ny, radius, chance, folded, time: 0, x: x + w / 2 - 6, y: y + tall / 2 + 26, vx: 0, vy: 0, turn: 0, spin: -7 - 5 * Math.random(), thrown: false, slot: null, rest: null });
+    if (balls.length >= MOST) balls.splice(Math.max(balls.findIndex((b) => !b.slot), 0), 1);
+    balls.push({ sheet: printed, from: slot, w, tall, left: x, top: y, nx, ny, radius, chance, folded, time: 0, x: x + w / 2 - 6, // One that had barely come out is pulled from the slot as it crumples.
+      y: Math.max(y + tall / 2 + 26, slot + radius + 6), vx: 0, vy: 0, turn: 0, spin: -7 - 5 * Math.random(), thrown: false, slot: null, still: null, loose: false, bounced: false });
     printed = null;
   }
 
@@ -260,7 +265,6 @@
     if (!b.thrown) {
       // Just hard enough to come down in the bin.
       b.thrown = true;
-      if (clearing) { clearing = 0; balls.splice(0, balls.length, ...balls.filter((o) => !o.slot)); }
       binUp = true;
       const peak = Math.max(Math.min(b.y, mouth) - 300, b.radius + 6);
       b.vy = -Math.sqrt(2 * GRAVITY * Math.max(b.y - peak, 1));
@@ -271,11 +275,17 @@
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.turn += b.spin * dt;
-    if (!b.slot && b.vy > 0 && b.y > mouth - b.radius * 0.4) {
-      b.slot = HEAP[Math.min(balls.filter((o) => o.slot).length, HEAP.length - 1)];
+    const full = balls.filter((o) => o.slot).length >= HEAP.length;
+    if (!b.slot && b.vy > 0 && b.y > mouth - b.radius * (full ? 0.9 : 0.4)) {
       // The bin takes the knock.
-      springs.lean = { x: springs.lean?.x ?? 0, v: b.vx * 0.0045 };
-      springs.squash = { x: 0, v: 2.2 };
+      knock(b.vx * 0.0045, 2.2);
+      if (full) {
+        // No room: off the heap, and out.
+        const way = Math.random() < 0.35 ? -1 : 1;
+        letGo(b, way * (140 + 320 * Math.random()), -480 - 380 * Math.random());
+        return;
+      }
+      b.slot = HEAP.find((place) => !balls.some((o) => o.slot === place));
       b.vx *= 0.12;
       b.spin *= 0.35;
     }
@@ -291,15 +301,71 @@
     }
   }
 
-  // At rest it is a picture, and costs nothing to keep.
-  function settle(b) {
+  function knock(lean, squash) {
+    springs.lean = { x: springs.lean?.x ?? 0, v: lean };
+    springs.squash = { x: springs.squash?.x ?? 0, v: squash };
+  }
+
+  // Once crumpled, a picture of the ball can stand in for it, and costs next to nothing.
+  function freeze(b) {
+    if (b.still) return;
     const size = b.radius * 2.6, picture = document.createElement("canvas");
     const c = sharp(picture, size, size);
     c.translate(size / 2 - b.x, size / 2 - b.y);
     crumple(c, b);
-    b.rest = { picture, size };
+    b.still = { picture, size, turn: b.turn };
     b.sheet = null;
-    if (balls.filter((o) => o.slot).length >= HEAP.length) clearing = 1.4;
+  }
+  function settle(b) {
+    freeze(b);
+    b.rest = true;
+    b.x = b.slot[0];
+    b.y = b.slot[1];
+  }
+  function stamp(c, b) {
+    const { picture, size, turn } = b.still;
+    c.save();
+    c.translate(b.x, b.y); c.rotate(b.turn - turn);
+    c.drawImage(picture, -size / 2, -size / 2, size, size);
+    c.restore();
+  }
+  function shadow(c, b, strength) {
+    const g = c.createRadialGradient(b.x + 4, b.y + 9, 0, b.x + 4, b.y + 9, b.radius * 1.25);
+    g.addColorStop(0, `rgb(0 0 0 / ${0.47 * strength})`); g.addColorStop(1, "rgb(0 0 0 / 0)");
+    c.fillStyle = g; c.fillRect(b.x - 2 * b.radius, b.y - 2 * b.radius, 5 * b.radius, 5 * b.radius);
+  }
+
+  // From here on it belongs to the window rather than the page: it bounces off one edge,
+  // and falls out past the next.
+  function letGo(b, vx, vy) {
+    freeze(b);
+    const h = hero.getBoundingClientRect();
+    if (b.rest) { const bin = place(); b.x += bin.x; b.y += bin.y; }
+    b.x += h.left; b.y += h.top;
+    Object.assign(b, { slot: null, rest: false, loose: true, bounced: false, vx, vy, spin: (vx < 0 ? -1 : 1) * (5 + 9 * Math.random()) });
+  }
+  function fly(b, W, H) {
+    const before = [b.x, b.y], r = b.radius * 0.8;
+    b.vy += GRAVITY * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.turn += b.spin * dt;
+    if (b.bounced) return;
+    const hit = () => { b.bounced = true; b.spin *= -0.7; };
+    if ((b.x < r && b.vx < 0 && before[0] >= r) || (b.x > W - r && b.vx > 0 && before[0] <= W - r)) { b.x = before[0]; b.vx *= -0.6; hit(); }
+    else if (b.y < r && b.vy < 0 && before[1] >= r) { b.y = before[1]; b.vy *= -0.45; hit(); }
+    else if (b.y > H - r && b.vy > 0 && before[1] <= H - r) { b.y = before[1]; b.vy *= -0.5; hit(); }
+  }
+
+  function burst() {
+    const out = balls.filter((b) => b.slot);
+    for (const b of out) {
+      const a = -Math.PI / 2 + (Math.random() - 0.4) * 1.9, force = 1100 + 900 * Math.random();
+      letGo(b, Math.cos(a) * force, Math.sin(a) * force);
+    }
+    knock((Math.random() - 0.5) * (out.length ? 9 : 5), out.length ? -5 : 2);
+    if (out.length) springs.hop = { x: 0, v: -520 };
+    wake();
   }
 
   // Where a corner of the grid is now.
@@ -389,41 +455,54 @@
     if (near) { c.translate(0, -1.4); hoop(1, 1, "rgb(255 255 255 / .38)"); c.translate(0, 1.4); }
   }
 
-  let painted = false;
+  let painted = false, aloft = false;
   function litter() {
-    if (!balls.length && !binUp && !painted) return;
+    if (!balls.length && !binUp && !painted && !aloft) return;
     const W = hero.clientWidth, H = hero.clientHeight, c = sharp($("litter"), W, H), bin = place();
     c.clearRect(0, 0, W, H);
-    for (const b of balls) if (!b.rest) fall(b, bin);
-    if (clearing && (clearing -= dt) <= 0) { clearing = 0; binUp = false; }
+    // Each ball decides for itself, as one may fill the bin for the next.
+    for (const b of balls) if (!b.rest && !b.loose) fall(b, bin);
+    const many = balls.filter((b) => !b.rest && !b.loose).length > 4;
     const size = to("bin", binUp ? 1 : 0, FLYING, 0), lean = to("lean", 0, [17, 0.22]), squash = to("squash", 0, [24, 0.35]);
-    if (!binUp && size < 0.05) {
-      for (let i = balls.length; i--;) if (balls[i].slot) balls.splice(i, 1);
-    } else {
+    const hop = Math.min(to("hop", 0, [19, 0.35]), 0);
+    if (size > 0.02) {
       c.save();
-      c.translate(bin.x, bin.y); c.rotate(lean); c.scale(size * (1 + squash), size * (1 - squash));
+      c.translate(bin.x, bin.y + hop); c.rotate(lean); c.scale(size * (1 + squash), size * (1 - squash));
       basket(c, false);
+      for (const b of balls) if (b.rest) stamp(c, b);
       c.translate(-bin.x, -bin.y);
-      for (const b of balls) {
-        if (b.rest) c.drawImage(b.rest.picture, bin.x + b.slot[0] - b.rest.size / 2, bin.y + b.slot[1] - b.rest.size / 2, b.rest.size, b.rest.size);
-        else if (b.slot) crumple(c, b);
-      }
+      for (const b of balls) if (b.slot && !b.rest) { if (b.still) stamp(c, b); else crumple(c, b); }
       c.translate(bin.x, bin.y);
       basket(c, true);
       c.restore();
+      $("bin").hidden = false;
+      $("bin").style.cssText = `left:${bin.x - BIN.top - 6}px;top:${bin.y - BIN.height - 14}px;width:${2 * BIN.top + 12}px;height:${BIN.height + 28}px`;
     }
     for (const b of balls) {
-      if (b.slot) continue;
+      if (b.slot || b.loose) continue;
+      if (many && b.time > FROM + FOR + 0.1) freeze(b);
       const crumpled = ease((b.time - FROM) / FOR);
-      if (crumpled) {
-        const g = c.createRadialGradient(b.x + 4, b.y + 9, 0, b.x + 4, b.y + 9, b.radius * 1.25);
-        g.addColorStop(0, `rgb(0 0 0 / ${0.47 * crumpled})`); g.addColorStop(1, "rgb(0 0 0 / 0)");
-        c.fillStyle = g; c.fillRect(b.x - 2 * b.radius, b.y - 2 * b.radius, 5 * b.radius, 5 * b.radius);
+      c.save();
+      if (b.time < THROWN) { c.beginPath(); c.rect(0, b.from, W, H); c.clip(); }
+      if (crumpled) shadow(c, b, crumpled);
+      if (b.still) stamp(c, b); else crumple(c, b);
+      c.restore();
+    }
+
+    const loose = balls.filter((b) => b.loose);
+    if (loose.length || aloft) {
+      const w = document.documentElement.clientWidth, h = innerHeight, air = sharp($("loose"), w, h);
+      air.clearRect(0, 0, w, h);
+      for (const b of loose) {
+        fly(b, w, h);
+        if (b.y - 2 * b.radius > h || b.x < -2 * b.radius || b.x > w + 2 * b.radius) { balls.splice(balls.indexOf(b), 1); continue; }
+        shadow(air, b, 0.8);
+        stamp(air, b);
       }
-      crumple(c, b);
+      aloft = loose.length > 0;
     }
     painted = balls.length > 0 || binUp;
-    if (balls.some((b) => !b.rest) || clearing) moving = true;
+    if (balls.some((b) => !b.rest) || aloft) moving = true;
   }
 
   function wake() {
@@ -447,6 +526,8 @@
     else running = false;
   }
 
+  $("bin").addEventListener("click", burst);
+  $("bin").addEventListener("pointerenter", () => { knock(0.9, 0); wake(); });
   rows.forEach((row, i) => row.addEventListener("click", () => { if (i !== at) show(i); }));
   addEventListener("resize", () => { printCard(tracks[at].card); springs.card = { x: 1, v: 0 }; delete springs.pick; wake(); });
   still.addEventListener("change", wake);

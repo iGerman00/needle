@@ -53,6 +53,8 @@ a:hover { text-decoration-color: var(--lamp); }
 
 .hero { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 420px); gap: clamp(32px, 6vw, 88px); align-items: center; padding: clamp(16px, 2.4vw, 36px) 0 var(--gap); position: relative; }
 #litter { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#loose { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+#bin { position: absolute; z-index: 2; padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .lead { margin-top: 22px; max-width: 34em; font-size: 1.1875rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 14px; margin: 32px 0 20px; }
 
@@ -73,7 +75,7 @@ a:hover { text-decoration-color: var(--lamp); }
 .list { list-style: none; padding: 5px; position: relative; }
 .row {
   display: grid; grid-template-columns: 1fr 74px 40px; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 12px 0 14px;
-  border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-size: 1rem; text-align: left; cursor: pointer; position: relative;
+  border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-size: 1rem; text-align: left; cursor: pointer; position: relative; user-select: none; -webkit-user-select: none; touch-action: manipulation;
 }
 .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row:hover { background: rgb(255 255 255 / .05); }
