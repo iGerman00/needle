@@ -1,0 +1,30 @@
+# Working on Needle
+
+| Folder | Purpose |
+|---|---|
+| `crates/core` | The analysis engine, usable as a library |
+| `crates/library` | Folder scanning, background workers, result cache, export |
+| `crates/app` | The desktop app |
+| `crates/cli` | The command-line tool |
+| `docs` | The website, served by GitHub Pages |
+| `training` | Scripts that produce the models in `crates/core/models` |
+
+Before sending a change:
+
+```
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+To add a measurement, compute it in `Engine::describe`, carry it through `Evidence`, and expose it on `Analysis`. Raise `ENGINE_VERSION` in `crates/library` so cached results are redone.
+
+## Where Needle keeps its files
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Corrections and removed sounds | `~/.local/share/Needle` | `~/Library/Application Support/Needle` | `%APPDATA%\Needle` |
+| Result cache, safe to delete | `~/.cache/Needle` | `~/Library/Caches/Needle` | `%LOCALAPPDATA%\Needle` |
+
+## Releasing
+
+The website links to the newest GitHub release, which needs files with exactly these names: `Needle-windows-x64.zip`, `Needle-macos.dmg` and `Needle-linux-x64.tar.gz`.
