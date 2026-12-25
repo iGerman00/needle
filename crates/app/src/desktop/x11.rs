@@ -161,3 +161,13 @@ impl Drag<'_> {
         Ok(())
     }
 }
+
+/// A minimized window is unmapped already, so hiding it goes unnoticed unless the
+/// window manager is told (ICCCM 4.1.4).
+pub fn withdraw(window: u32) -> Result<(), Box<dyn Error>> {
+    let (c, screen) = x11rb::connect(None)?;
+    let root = c.setup().roots[screen].root;
+    let event = UnmapNotifyEvent { response_type: UNMAP_NOTIFY_EVENT, sequence: 0, event: root, window, from_configure: false };
+    c.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)?.check()?;
+    Ok(())
+}

@@ -19,6 +19,11 @@ pub fn hide() {
     soon(|app| app.hide(None));
 }
 
+/// Whether the window is folded into the Dock. Only the main thread can tell.
+pub fn minimized() -> bool {
+    MainThreadMarker::new().is_some_and(|main| NSApplication::sharedApplication(main).windows().iter().any(|w| w.isMiniaturized()))
+}
+
 /// Works from any thread, and whether Needle is hidden, in the Dock or behind others.
 pub fn show() {
     soon(|app| {

@@ -65,7 +65,8 @@ pub struct Settings {
     pub quick_key: bool,
     pub tray: bool,
     /// Closing the window only hides it.
-    pub stay: bool,
+    pub close_to_tray: bool,
+    pub minimize_to_tray: bool,
 }
 
 impl Default for Settings {
@@ -87,7 +88,8 @@ impl Default for Settings {
             on_top: false,
             quick_key: false,
             tray: true,
-            stay: false,
+            close_to_tray: true,
+            minimize_to_tray: false,
         }
     }
 }

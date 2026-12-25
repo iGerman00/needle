@@ -26,6 +26,12 @@ pub enum News {
     DragEnded,
 }
 
+/// The session bus, with little patience: a window waits for the answer.
+#[cfg(target_os = "linux")]
+fn bus() -> zbus::Result<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::session()?.method_timeout(std::time::Duration::from_secs(1)).build()
+}
+
 /// Repaints the window from another thread.
 pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
@@ -99,12 +105,12 @@ mod linux {
         pub fn raiser(&self) -> impl Fn(Option<String>) + Send + Sync + 'static {
             let link = if let Back::Wayland(l) = &self.back { l.remote() } else { None };
             move |token| {
-                match (&link, token) {
-                    (Some(l), Some(t)) => l.activate(t),
-                    (Some(_), None) if quick::on_kde() => {
-                        let _ = kde::raise();
-                    }
-                    _ => {}
+                let Some(l) = &link else { return };
+                if let Some(t) = token {
+                    l.activate(t);
+                }
+                if quick::on_kde() {
+                    let _ = kde::show();
                 }
             }
         }
@@ -113,13 +119,54 @@ mod linux {
             matches!(self.back, Back::Wayland(_))
         }
 
-        /// Whether the desktop has its own way of hiding, now done.
-        pub fn hide(&self) -> bool {
-            false
+        /// Whether the desktop has its own way of hiding, now done. `away`: off the
+        /// taskbar as well.
+        pub fn hide(&self, away: bool) -> bool {
+            away && self.on_kwin() && kde::hide().is_ok()
+        }
+
+        fn on_kwin(&self) -> bool {
+            self.is_wayland() && quick::on_kde()
+        }
+
+        /// Whether closing can leave the window somewhere it can be called back from.
+        /// GNOME on Wayland only minimizes it. Other Wayland desktops may do neither.
+        pub fn can_stay(&self) -> bool {
+            let gnome = || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("gnome")));
+            !self.is_wayland() || quick::on_kde() || gnome()
+        }
+
+        /// Whether a minimized window can be taken off the taskbar.
+        pub fn can_tuck(&self) -> bool {
+            !self.is_wayland() || quick::on_kde()
+        }
+
+        /// Call before hiding a window that is already minimized.
+        pub fn withdraw(&self) {
+            if let Back::X11 { window } = &self.back {
+                let _ = x11::withdraw(*window);
+            }
+        }
+
+        /// True if the desktop takes care of minimized windows from here on.
+        pub fn tuck_minimized(&self, on: bool) -> bool {
+            self.on_kwin() && kde::follow(on).is_ok()
+        }
+
+        pub fn minimized(&self) -> Option<bool> {
+            None
+        }
+
+        /// The session is ending, and a window that will not close would hold it up.
+        pub fn leaving(&self) -> bool {
+            quick::on_kde() && kde::leaving()
         }
 
         /// Must run while the window still exists.
         pub fn close(&mut self) {
+            if self.on_kwin() {
+                kde::tidy();
+            }
             self.back = Back::None;
         }
     }
@@ -163,10 +210,36 @@ mod other {
             }
         }
 
-        pub fn hide(&self) -> bool {
+        pub fn hide(&self, _: bool) -> bool {
             #[cfg(target_os = "macos")]
             mac::hide();
             cfg!(target_os = "macos")
+        }
+
+        pub fn can_stay(&self) -> bool {
+            true
+        }
+
+        pub fn can_tuck(&self) -> bool {
+            true
+        }
+
+        pub fn withdraw(&self) {}
+
+        pub fn tuck_minimized(&self, _: bool) -> bool {
+            false
+        }
+
+        /// Where the window library does not keep track of it.
+        pub fn minimized(&self) -> Option<bool> {
+            #[cfg(target_os = "macos")]
+            return Some(mac::minimized());
+            #[cfg(not(target_os = "macos"))]
+            None
+        }
+
+        pub fn leaving(&self) -> bool {
+            false
         }
 
         pub fn is_wayland(&self) -> bool {

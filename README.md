@@ -27,6 +27,8 @@ Add a folder and Needle analyses it in the background. Search it, sort it, play 
 
 Click a key, tempo or type to correct it.
 
+Closing the window keeps Needle in the tray. Settings can change that, or send it there when minimized too.
+
 ## Accuracy
 
 | Tested on | Right |

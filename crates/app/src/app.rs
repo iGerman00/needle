@@ -100,6 +100,11 @@ pub struct App {
     tray: Option<Tray>,
     /// Closing really means it this time.
     quitting: bool,
+    /// As the window library last had it.
+    in_front: bool,
+    minimized: bool,
+    /// The desktop hides minimized windows itself.
+    desktop_tucks: bool,
     /// Brought up by the quick key: Escape puts it away again.
     called: bool,
     /// Walking the list from the search box, where Space plays instead of typing.
@@ -213,6 +218,9 @@ impl App {
             orders,
             tray: None,
             quitting: false,
+            in_front: true,
+            minimized: false,
+            desktop_tucks: false,
             called: false,
             auditioning: false,
             watch: None,
@@ -243,6 +251,9 @@ impl App {
         }
         if app.settings.tray {
             app.show_tray();
+        }
+        if app.settings.minimize_to_tray {
+            app.tuck_minimized();
         }
         app.turn_to(checking);
         app.take_in(extra);
@@ -314,23 +325,45 @@ impl App {
 
     /// Out of sight and quiet, picking up where it was when called again.
     fn put_away(&mut self, ctx: &egui::Context) {
-        self.hide(ctx, egui::ViewportCommand::Minimized(true));
+        self.quiet();
+        self.hide(ctx, false);
     }
 
-    fn hide(&mut self, ctx: &egui::Context, how: egui::ViewportCommand) {
+    fn quiet(&mut self) {
         if self.player.playing() {
             self.player.toggle();
         }
-        let by_desktop = self.desktop.hide();
-        self.bell.put_away(!by_desktop && how == egui::ViewportCommand::Visible(false));
+    }
+
+    /// `away`: off the taskbar as well, leaving only the tray icon.
+    fn hide(&mut self, ctx: &egui::Context, away: bool) {
+        let by_desktop = self.desktop.hide(away);
+        let gone = away && !by_desktop && !self.desktop.is_wayland();
+        self.bell.put_away(gone);
         if !by_desktop {
-            ctx.send_viewport_cmd(how);
+            ctx.send_viewport_cmd(if gone { egui::ViewportCommand::Visible(false) } else { egui::ViewportCommand::Minimized(true) });
         }
     }
 
-    /// A Wayland window cannot hide without closing, so there closing always quits.
-    fn can_stay(&self) -> bool {
-        self.tray.is_some() && !self.desktop.is_wayland()
+    /// Pass the choice on to a desktop that sees to minimized windows itself.
+    fn tuck_minimized(&mut self) {
+        self.desktop_tucks = self.desktop.tuck_minimized(self.settings.minimize_to_tray && self.tray.is_some());
+    }
+
+    /// Follow a window minimized by its own button to the tray.
+    fn watch_minimizing(&mut self, ctx: &egui::Context, in_front: bool, minimized: bool) {
+        let before = std::mem::replace(&mut self.minimized, minimized);
+        let was_in_front = std::mem::replace(&mut self.in_front, in_front);
+        if !self.settings.minimize_to_tray || self.tray.is_none() || self.desktop_tucks || !self.desktop.can_tuck() {
+            return;
+        }
+        if minimized && !before && tray::in_place() {
+            self.desktop.withdraw();
+            self.hide(ctx, true);
+        } else if was_in_front && !in_front {
+            // Word of the lost focus can come before the window counts as minimized.
+            ctx.request_repaint_after(Duration::from_millis(400));
+        }
     }
 
     fn focus_search(&mut self, ctx: &egui::Context) {
@@ -979,9 +1012,13 @@ impl App {
             if self.settings.tray {
                 self.show_tray();
             }
+            self.tuck_minimized();
         }
-        if self.can_stay() {
-            deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.stay, "Keep running when closed").tip(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
+        if self.tray.is_some() && self.desktop.can_stay() {
+            deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.close_to_tray, format!("Close to the {}", tray::PLACE)).tip(format!("Closing the window keeps Needle running. To quit, use the menu of the {} icon.", tray::PLACE));
+        }
+        if self.tray.is_some() && self.desktop.can_tuck() && deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.minimize_to_tray, format!("Minimize to the {}", tray::PLACE)).changed() {
+            self.tuck_minimized();
         }
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -1331,14 +1368,18 @@ impl App {
 impl eframe::App for App {
     /// Also runs while the window is hidden, when nothing is drawn.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        let (in_front, closing) = ctx.input(|i| {
+        let (focused, minimized, closing) = ctx.input(|i| {
             let v = i.viewport();
-            (v.focused == Some(true) && v.minimized != Some(true), v.close_requested())
+            (v.focused == Some(true), v.minimized == Some(true), v.close_requested())
         });
+        let minimized = self.desktop.minimized().unwrap_or(minimized);
+        let in_front = focused && !minimized;
         self.bell.in_front(in_front);
-        if closing && !self.quitting && self.settings.stay && self.can_stay() {
+        self.watch_minimizing(ctx, in_front, minimized);
+        if closing && !self.quitting && self.settings.close_to_tray && self.tray.is_some() && self.desktop.can_stay() && !self.desktop.leaving() && tray::in_place() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hide(ctx, egui::ViewportCommand::Visible(false));
+            self.quiet();
+            self.hide(ctx, true);
         }
         while let Ok(order) = self.orders.try_recv() {
             self.follow(order, ctx);

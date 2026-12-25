@@ -70,6 +70,16 @@ mod icon {
             .into()
     }
 
+    /// Whether the desktop has a tray at all. Without one a hidden window would be lost.
+    pub fn in_place() -> bool {
+        const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+        let ask = || -> zbus::Result<bool> {
+            let answer = crate::desktop::bus()?.call_method(Some(WATCHER), "/StatusNotifierWatcher", Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "IsStatusNotifierHostRegistered"))?;
+            Ok(answer.body().deserialize::<zbus::zvariant::Value>()?.downcast()?)
+        };
+        ask().unwrap_or(false)
+    }
+
     /// Shown for as long as it lives.
     pub struct Tray(#[allow(dead_code)] Sender<()>);
 
@@ -93,6 +103,10 @@ mod icon {
     use super::*;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    pub fn in_place() -> bool {
+        true
+    }
 
     /// Shown for as long as it lives.
     pub struct Tray(#[allow(dead_code)] TrayIcon);
@@ -153,4 +167,4 @@ mod icon {
     }
 }
 
-pub use icon::Tray;
+pub use icon::{Tray, in_place};
