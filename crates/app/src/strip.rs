@@ -21,7 +21,7 @@ impl App {
         let awake = self.player.playing();
         // Short windows get a lower meter and shorter faders, so less hides below the edge.
         let room = ((rect.height() - 640.0) / 300.0).clamp(0.0, 1.0);
-        widgets::vu_meter(ui, &mut self.motion, &self.surface, vec2(rect.width(), egui::lerp(104.0..=142.0, room)), level, awake);
+        widgets::vu_meter(ui, &mut self.motion, &self.surface, vec2(rect.width(), if flat() { 32.0 } else { egui::lerp(104.0..=142.0, room) }), level, awake);
         ui.add_space(10.0);
         egui::ScrollArea::vertical().id_salt("strip").auto_shrink(false).show(ui, |ui| self.strip_body(ui, rect.width(), egui::lerp(104.0..=128.0, room), frame));
     }
@@ -91,7 +91,11 @@ impl App {
         let ch = analysis.map(|a| a.character);
         let (area, _) = ui.allocate_exact_size(vec2(width, throw), Sense::hover());
         let mut lane = ui.new_child(UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        lane.spacing_mut().item_spacing.x = 0.0;
+        lane.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        if flat() {
+            lane = ui.new_child(UiBuilder::new().max_rect(area));
+            lane.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        }
         let w = width / 6.0;
         for (name, v, color, help) in [
             ("Energy", ch.map(|c| c.energy), RED, "How loud, busy and bright it is."),
@@ -101,6 +105,10 @@ impl App {
             ("Punch", ch.map(|c| c.punch), GREEN, "How far peaks stand above the average level."),
             ("Tonal", ch.map(|c| c.tonal), GREEN, "Clear pitch at the top, noise at the bottom."),
         ] {
+            if flat() {
+                widgets::bar(&mut lane, &mut self.motion, name, vec2(width, throw / 6.0), v, name, help);
+                continue;
+            }
             widgets::fader(&mut lane, &mut self.motion, name, vec2(w, throw), v, name, color, help);
         }
         ui.add_space(8.0);
@@ -221,12 +229,12 @@ impl App {
         }
         let p = ui.painter();
         p.rect_filled(line.translate(vec2(0.0, 1.0)), 2, light(24));
-        p.rect_filled(line, 2, WELL);
+        p.rect_filled(line, 2, if flat() { cap_face() } else { well() });
         let x = line.left() + line.width() * self.settings.volume;
         p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.max.y)), 2, QUIET);
         let grip = Rect::from_center_size(pos2(x, line.center().y), vec2(11.0, 19.0));
         p.rect_filled(grip.translate(vec2(0.0, 1.5)), 3, dark(110));
-        p.rect_filled(grip, 3, shade(CAP, if r.hovered() { 0.35 } else { 0.22 }));
+        p.rect_filled(grip, 3, shade(cap_face(), if r.hovered() { 0.35 } else { 0.22 }));
         p.vline(x, grip.y_range().shrink(3.0), Stroke::new(1.4, LEGEND));
         r.tip(format!("Volume {:.0}%", self.settings.volume * 100.0));
     }
@@ -386,13 +394,13 @@ impl App {
         let color = near.map_or(self.knob_color, |k| hour_color(k.camelot_hour(), k.mode == Mode::Minor));
         self.knob_color = color;
         let p = ui.painter();
-        for h in 1..=12 {
+        for h in 1..=if flat() { 0 } else { 12 } {
             let a = widgets::hour_angle(h as f32);
             let d = vec2(a.cos(), a.sin());
             let near = 1.0 - ((turn - h as f32 + 6.0).rem_euclid(12.0) - 6.0).abs().min(1.0);
             p.line_segment([c + d * 38.0, c + d * 43.0], Stroke::new(1.5, mix(light(70), LAMP, near * lit)));
         }
-        widgets::big_knob(p, c, 34.0, turn, mix(CAP, color, lit));
+        widgets::big_knob(p, c, 34.0, turn, mix(cap_face(), color, lit));
 
         let x = area.left() + 100.0;
         let clip = p.with_clip_rect(Rect::from_min_max(area.min, pos2(split - 6.0, area.max.y)).intersect(ui.clip_rect()));

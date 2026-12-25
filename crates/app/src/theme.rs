@@ -1,6 +1,7 @@
 //! Colours, type and the painted-metal surface.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{
     self, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Painter, Rect, Shape,
@@ -11,6 +12,40 @@ use eframe::egui::{
 pub const PLATE: Color32 = Color32::from_rgb(0x48, 0x4C, 0x4D);
 /// Recessed areas: the list, fields, tracks.
 pub const WELL: Color32 = Color32::from_rgb(0x23, 0x26, 0x28);
+/// The "I am boring" look: black, and nothing pretends to be metal, paper or lit.
+static FLAT: AtomicBool = AtomicBool::new(false);
+const EDGE: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2B);
+
+pub fn flat() -> bool {
+    FLAT.load(Ordering::Relaxed)
+}
+
+pub fn plate() -> Color32 {
+    if flat() { Color32::BLACK } else { PLATE }
+}
+
+pub fn well() -> Color32 {
+    if flat() { Color32::BLACK } else { WELL }
+}
+
+pub fn cap_face() -> Color32 {
+    if flat() { Color32::from_rgb(0x1E, 0x1E, 0x1E) } else { CAP }
+}
+
+pub fn paper() -> Color32 {
+    if flat() { Color32::BLACK } else { PAPER }
+}
+
+/// Index cards, which are whiter than the meter.
+pub fn sheet() -> Color32 {
+    if flat() { Color32::BLACK } else { mix(PAPER, Color32::WHITE, 0.28) }
+}
+
+/// What is printed on paper.
+pub fn print() -> Color32 {
+    if flat() { LEGEND } else { INK }
+}
+
 /// Printed legends.
 pub const LEGEND: Color32 = Color32::from_rgb(0xEC, 0xE9, 0xDF);
 pub const QUIET: Color32 = Color32::from_rgb(0xAE, 0xB1, 0xAB);
@@ -81,17 +116,24 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn install(ctx: &egui::Context) -> Self {
+    pub fn install(ctx: &egui::Context, flat: bool) -> Self {
         install_fonts(ctx, &[]);
+        Self::dress(ctx, flat);
+        Self { grain: ctx.load_texture("grain", grain(), TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR }) }
+    }
+
+    /// Put on the painted metal, or the flat black.
+    pub fn dress(ctx: &egui::Context, flat: bool) {
+        FLAT.store(flat, Ordering::Relaxed);
         let mut style = egui::Style { visuals: egui::Visuals::dark(), ..Default::default() };
         let v = &mut style.visuals;
-        v.panel_fill = PLATE;
-        v.window_fill = shade(PLATE, -0.12);
-        v.window_stroke = Stroke::new(1.0, dark(120));
+        v.panel_fill = plate();
+        v.window_fill = if flat { Color32::from_rgb(0x0B, 0x0B, 0x0B) } else { shade(PLATE, -0.12) };
+        v.window_stroke = Stroke::new(1.0, if flat { EDGE } else { dark(120) });
         v.window_corner_radius = CornerRadius::same(7);
         v.menu_corner_radius = CornerRadius::same(6);
-        v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: dark(110) };
-        v.extreme_bg_color = WELL;
+        v.popup_shadow = if flat { egui::Shadow::NONE } else { egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: dark(110) } };
+        v.extreme_bg_color = well();
         v.override_text_color = Some(LEGEND);
         v.selection.bg_fill = LAMP.gamma_multiply(0.38);
         v.selection.stroke = Stroke::new(1.0, LEGEND);
@@ -101,7 +143,7 @@ impl Surface {
             w.expansion = 0.0;
         }
         v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        v.widgets.inactive.bg_fill = WELL;
+        v.widgets.inactive.bg_fill = well();
         v.widgets.hovered.weak_bg_fill = light(22);
         v.widgets.hovered.bg_stroke = Stroke::NONE;
         v.widgets.active.weak_bg_fill = light(34);
@@ -117,11 +159,13 @@ impl Surface {
         }
         ctx.set_theme(egui::Theme::Dark);
         ctx.set_style_of(egui::Theme::Dark, style);
-        Self { grain: ctx.load_texture("grain", grain(), TextureOptions { wrap_mode: TextureWrapMode::Repeat, ..TextureOptions::LINEAR }) }
     }
 
     /// Speckle of powder coat over whatever is already painted in `rect`.
     pub fn grain(&self, p: &Painter, rect: Rect, strength: f32) {
+        if flat() {
+            return;
+        }
         let mut m = Mesh::with_texture(self.grain.id());
         // One texel per physical pixel keeps it crisp at any scale factor.
         let k = p.pixels_per_point() / GRAIN as f32;
@@ -134,6 +178,10 @@ impl Surface {
     }
 
     pub fn plate(&self, p: &Painter, rect: Rect) {
+        if flat() {
+            p.rect_filled(rect, 0, plate());
+            return;
+        }
         gradient(p, rect, shade(PLATE, 0.045), shade(PLATE, -0.05));
         self.grain(p, rect, 1.0);
     }
@@ -141,6 +189,10 @@ impl Surface {
     /// A panel milled into the plate, with its lower lip catching the light.
     pub fn well(&self, p: &Painter, rect: Rect, radius: u8) {
         let r = CornerRadius::same(radius);
+        if flat() {
+            p.rect(rect, r, well(), Stroke::new(1.0, EDGE), StrokeKind::Inside);
+            return;
+        }
         p.rect_filled(rect.translate(vec2(0.0, 1.0)), r, light(26));
         p.rect_filled(rect, r, WELL);
         p.rect_stroke(rect, r, Stroke::new(1.0, dark(110)), StrokeKind::Inside);
@@ -149,7 +201,11 @@ impl Surface {
     }
 }
 
+/// Shine and shade over a surface; the flat look has neither.
 pub fn gradient(p: &Painter, rect: Rect, top: Color32, bottom: Color32) {
+    if flat() {
+        return;
+    }
     let mut m = Mesh::default();
     m.colored_vertex(rect.left_top(), top);
     m.colored_vertex(rect.right_top(), top);

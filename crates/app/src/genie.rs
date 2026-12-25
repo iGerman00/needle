@@ -9,18 +9,24 @@ use eframe::egui::{
     lerp, pos2,
 };
 
+use crate::haze::Haze;
 use crate::motion::{Feel, Motion};
+use crate::theme::flat;
 
 const POUR: Feel = Feel(11.5, 1.0);
+/// Coming into focus, in the flat look.
+const FOCUS: Feel = Feel(22.5, 1.0);
 /// Popups on show, and those on their way back.
 #[derive(Default)]
 pub struct Genie {
     out: Vec<Popup>,
+    haze: Haze,
 }
 
 struct Popup {
     owner: Id,
     funnel: Funnel,
+    rect: Rect,
     /// Kept as last drawn, since closing leaves nothing to draw from.
     shapes: Vec<ClippedShape>,
     /// The same as triangles, made once when it starts to close.
@@ -34,33 +40,44 @@ impl Genie {
         let ctx = &button.ctx;
         let key = ("genie", button.id);
         let now = ctx.cumulative_frame_nr();
+        let feel = if flat() { FOCUS } else { POUR };
+        if flat() {
+            self.haze.warm(ctx);
+        }
         // A popup whose button left the window has nowhere to go back to.
         self.out.retain(|p| now - p.seen <= 2);
         let known = self.out.iter().position(|p| p.owner == button.id);
         if let Some(shown) = shown {
             let layer = shown.response.layer_id;
             let shapes = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
-            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, button.rect), shapes, sheet: None, seen: now };
+            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, button.rect), rect: shown.response.rect, shapes, sheet: None, seen: now };
             let i = known.unwrap_or_else(|| {
                 m.forget(key);
                 self.out.len()
             });
             if i < self.out.len() { self.out[i] = popup } else { self.out.push(popup) }
-            let out = m.from(key, 0.0, 1.0, POUR);
+            let out = m.from(key, 0.0, 1.0, feel);
             // The end of the spring is too slow to see.
             if out < 0.996 {
                 let popup = &self.out[i];
-                let bent = popup.funnel.bend(popup.funnel.cut(ctx, &popup.shapes), 1.0 - out);
+                let changed = if flat() {
+                    self.haze.over(ctx, popup.rect, button.rect.center(), &popup.shapes, out)
+                } else {
+                    let bent = popup.funnel.bend(popup.funnel.cut(ctx, &popup.shapes), 1.0 - out);
+                    bent.map(|shape| (Rect::EVERYTHING, shape)).collect()
+                };
                 ctx.graphics_mut(|g| {
                     let list = g.entry(layer);
                     for i in 0..list.next_idx().0 {
                         list.reset_shape(egui::layers::ShapeIdx(i));
                     }
-                    list.extend(Rect::EVERYTHING, bent);
+                    for (clip, shape) in changed {
+                        list.add(clip, shape);
+                    }
                 });
             }
         } else if let Some(i) = known {
-            let out = m.to(key, 0.0, POUR);
+            let out = m.to(key, 0.0, feel);
             if out < 0.015 {
                 self.out.remove(i);
                 ctx.request_repaint();
@@ -68,8 +85,16 @@ impl Genie {
             }
             let popup = &mut self.out[i];
             popup.seen = now;
-            let sheet = popup.sheet.get_or_insert_with(|| popup.funnel.cut(ctx, &popup.shapes)).clone();
             let layer = LayerId::new(Order::Foreground, Id::unique(key));
+            if flat() {
+                let hazy = self.haze.over(ctx, popup.rect, button.rect.center(), &popup.shapes, out);
+                let p = ctx.layer_painter(layer);
+                for (clip, shape) in hazy {
+                    p.with_clip_rect(clip).add(shape);
+                }
+                return;
+            }
+            let sheet = popup.sheet.get_or_insert_with(|| popup.funnel.cut(ctx, &popup.shapes)).clone();
             ctx.layer_painter(layer).extend(popup.funnel.bend(sheet, 1.0 - out));
         }
     }

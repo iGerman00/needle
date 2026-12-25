@@ -52,6 +52,8 @@ pub struct Settings {
     pub autoplay: bool,
     pub level_previews: bool,
     pub reduce_motion: bool,
+    /// Flat black instead of the console.
+    pub boring: bool,
     pub effort: Effort,
     pub volume: f32,
     pub window: [f32; 2],
@@ -67,6 +69,12 @@ pub struct Settings {
     /// Closing the window only hides it.
     pub close_to_tray: bool,
     pub minimize_to_tray: bool,
+    /// Ask GitHub once a day for a newer version.
+    pub updates: bool,
+    /// When that was last done, in seconds since 1970.
+    pub asked: u64,
+    /// The newest version it named.
+    pub latest: String,
 }
 
 impl Default for Settings {
@@ -79,6 +87,7 @@ impl Default for Settings {
             autoplay: true,
             level_previews: false,
             reduce_motion: false,
+            boring: false,
             effort: Effort::Balanced,
             volume: 0.8,
             window: [1240.0, 800.0],
@@ -90,6 +99,9 @@ impl Default for Settings {
             tray: true,
             close_to_tray: true,
             minimize_to_tray: false,
+            updates: true,
+            asked: 0,
+            latest: String::new(),
         }
     }
 }

@@ -18,6 +18,9 @@ rfd = "0.18"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 opener = { version = "0.8", features = ["reveal"] }
 dirs = "6"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# Only to choose ring, which is far smaller than the usual cryptography.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 raw-window-handle = "0.6"

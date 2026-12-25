@@ -84,7 +84,7 @@ impl App {
                 let r = Rect::from_min_size(pos2(origin.x, origin.y + y * ROW), vec2(ui.available_width(), ROW)).shrink2(vec2(4.0, 1.0));
                 self.row_at = r.intersect(body_rect);
                 let p = ui.painter();
-                p.rect_filled(r, 4, mix(WELL, LAMP, 0.17));
+                p.rect_filled(r, 4, mix(well(), LAMP, 0.17));
                 gradient(p, Rect::from_min_max(r.min + vec2(3.0, 1.0), pos2(r.right() - 3.0, r.center().y)), light(20), light(5));
                 p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, 5.0), vec2(3.0, r.height() - 10.0)), 2, LAMP);
                 if std::mem::take(&mut self.scroll_to_selected) {
@@ -180,7 +180,7 @@ impl App {
             p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, light((hover * 13.0) as u8));
         }
         if self.picked.contains(&id) && self.selected != Some(id) {
-            p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, mix(WELL, LAMP, 0.11));
+            p.rect_filled(rect.shrink2(vec2(4.0, 1.0)), 4, mix(well(), LAMP, 0.11));
         }
         let mid = rect.center().y;
         let play_at = pos2(rect.left() + 20.0, mid);
@@ -197,7 +197,7 @@ impl App {
         let over = galley.size().x > c.name.width();
         clip.galley(pos2(c.name.left(), mid - galley.size().y / 2.0), galley, LEGEND);
         if over {
-            let base = if self.selected == Some(id) { mix(WELL, LAMP, 0.17) } else { mix(WELL, egui::Color32::WHITE, hover * 0.05) };
+            let base = if self.selected == Some(id) { mix(well(), LAMP, 0.17) } else { mix(well(), egui::Color32::WHITE, hover * 0.05) };
             let edge = Rect::from_min_max(pos2(c.name.right() - 26.0, rect.top() + 2.0), pos2(c.name.right(), rect.bottom() - 2.0));
             p.add(egui::Shape::gradient_rect(edge, egui::Direction::LeftToRight, [egui::Color32::TRANSPARENT, base]));
         }
@@ -236,7 +236,7 @@ impl App {
                 if let Some(text) = reading.key_text(a) {
                     let (hour, color) = match reading.key(a) {
                         Some(k) => (k.camelot_hour() as f32, hour_color(k.camelot_hour(), k.mode == Mode::Minor)),
-                        None => (12.0, CAP),
+                        None => (12.0, cap_face()),
                     };
                     if reading.key(a).is_some() {
                         widgets::knob(p, pos2(c.key.left() + 8.0, mid), 7.5, hour - 4.0 * (1.0 - turn), fade(color));

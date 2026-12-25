@@ -99,13 +99,17 @@ impl App {
         let out = self.motion.from(("card", path), 0.0, 1.0, SMOOTH);
         let (area, _) = ui.allocate_exact_size(vec2(width, 8.0 + height + 6.0), Sense::hover());
         let slot = Rect::from_min_size(area.min, vec2(width, 5.0));
-        self.surface.well(ui.painter(), slot, 2);
+        if !flat() {
+            self.surface.well(ui.painter(), slot, 2);
+        }
         let mouth = Rect::from_min_max(pos2(area.left() - 4.0, slot.center().y), area.max + vec2(4.0, 6.0));
         let p = &ui.painter().with_clip_rect(mouth.intersect(ui.clip_rect()));
         let card = Rect::from_min_size(pos2(area.left() + 6.0, slot.center().y - (1.0 - out) * (height + 4.0)), vec2(width - 12.0, height + 4.0));
         let drawn = p.add(Shape::Noop);
-        p.add(egui::Shadow { offset: [0, 3], blur: 8, spread: 0, color: dark(120) }.as_shape(card, CornerRadius::same(2)));
-        let paper = mix(PAPER, Color32::WHITE, 0.28);
+        if !flat() {
+            p.add(egui::Shadow { offset: [0, 3], blur: 8, spread: 0, color: dark(120) }.as_shape(card, CornerRadius::same(2)));
+        }
+        let paper = sheet();
         p.rect_filled(card, 2, paper);
         self.surface.grain(p, card, 0.5);
         gradient(p, Rect::from_min_size(card.min, vec2(card.width(), 9.0)), dark(70), dark(0));
@@ -123,17 +127,17 @@ impl App {
         let rule = card.top() + TOP;
         p.hline(card.left()..=right, rule, Stroke::new(1.0, RED.gamma_multiply(0.7)));
         let title = tags.title.as_deref().unwrap_or("Written in the file");
-        if write(title, left, rule - 11.5, 14.5, INK) {
+        if write(title, left, rule - 11.5, 14.5, print()) {
             ui.interact(Rect::from_min_max(card.min, pos2(right, rule)), egui::Id::unique("card title"), Sense::hover()).tip(title);
         }
         let mut find = None;
         for (i, (name, value, finds)) in lines.iter().enumerate() {
             let y = rule + (i as f32 + 0.5) * LINE;
             p.hline(card.left()..=right, y + LINE / 2.0, Stroke::new(1.0, BLUE.gamma_multiply(0.28)));
-            p.text(pos2(left, y + 1.0), Align2::LEFT_CENTER, *name, legend(11.5), INK.gamma_multiply(0.62));
+            p.text(pos2(left, y + 1.0), Align2::LEFT_CENTER, *name, legend(11.5), print().gamma_multiply(0.62));
             let row = Rect::from_min_max(pos2(left, y - LINE / 2.0), pos2(right, y + LINE / 2.0));
             let r = ui.interact(row.intersect(mouth), egui::Id::unique(("card", i)), if *finds { Sense::click() } else { Sense::hover() });
-            let ink = if *finds && r.hovered() { shade(RED, -0.2) } else { INK };
+            let ink = if *finds && r.hovered() { shade(RED, -0.2) } else { print() };
             let cut = write(value, left + 52.0, y + 1.0, 13.0, ink);
             if *finds {
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Find {value}")));
@@ -147,7 +151,7 @@ impl App {
         if art > 0.0 {
             let spot = Rect::from_min_size(pos2(card.right() - 9.0 - art, card.top() + 13.0), vec2(art, art));
             p.rect_filled(spot.expand(2.0), 1, Color32::from_rgb(0xFB, 0xF8, 0xF0));
-            p.rect_filled(spot, 0, shade(PAPER, -0.25));
+            p.rect_filled(spot, 0, shade(crate::theme::paper(), -0.25));
             let shown = self.motion.to(("art", path), cover.is_some() as u8 as f32, SMOOTH).clamp(0.0, 1.0);
             if let Some(id) = cover {
                 p.image(id, spot, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(shown));
@@ -156,7 +160,10 @@ impl App {
             p.add(Shape::convex_polygon(vec![spot.left_top(), spot.right_top(), pos2(spot.right(), spot.top() + art * 0.3), pos2(spot.left(), spot.top() + art * 0.62)], light(30), Stroke::NONE));
             p.rect_stroke(spot.expand(2.0), 1, Stroke::new(0.8, dark(70)), egui::StrokeKind::Outside);
         }
-        self.litter.keep(p, drawn, path, card, self.cover.of(path).cloned(), out);
+        // A flat card has no paper to crumple.
+        if !flat() {
+            self.litter.keep(p, drawn, path, card, self.cover.of(path).cloned(), out);
+        }
         if let Some(text) = find {
             self.filter.text = text;
             self.refilter();

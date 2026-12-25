@@ -35,6 +35,20 @@ impl Turntable {
         // The platter is heavy: it takes a moment to get going and to stop.
         let speed = m.to((id, "platter"), if record.spinning && !m.reduced { SPEED } else { 0.0 }, Feel(7.0, 1.0));
         self.angle = (self.angle + speed * m.dt()).rem_euclid(TAU);
+        if flat() {
+            // No record: the cover if there is one, or a dot in the key's colour.
+            let square = Rect::from_center_size(c, egui::Vec2::splat(r * 1.9));
+            match record.picture {
+                Some((texture, shown)) => {
+                    p.image(texture, square, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(shown));
+                }
+                None => {
+                    p.rect_filled(square, 4, cap_face());
+                    p.circle_filled(c, r * 0.16, if record.part.is_some() { record.label } else { FAINT });
+                }
+            }
+            return;
+        }
         let label = m.to((id, "label"), record.part.is_some() as u8 as f32, QUICK).clamp(0.0, 1.0);
 
         p.add(egui::Shadow { offset: [0, 3], blur: 9, spread: 0, color: dark(130) }.as_shape(Rect::from_center_size(c, egui::Vec2::splat(r * 1.9)), CornerRadius::same(r.min(250.0) as u8)));
@@ -129,6 +143,11 @@ fn wedge(p: &Painter, c: Pos2, r: f32, middle: f32, half: f32, strength: f32) {
 pub fn counter(p: &Painter, m: &mut Motion, surface: &Surface, right: Pos2, value: Option<f32>) -> Rect {
     let wheel = vec2(21.0, 34.0);
     let window = Rect::from_min_size(right - vec2(wheel.x * 4.0 + 13.0, wheel.y / 2.0 + 3.0), vec2(wheel.x * 4.0 + 13.0, wheel.y + 6.0));
+    if flat() {
+        let text = value.map_or("–".into(), |v| format!("{v:.1}"));
+        p.text(pos2(window.right(), window.center().y), Align2::RIGHT_CENTER, text, legend(34.0), LEGEND);
+        return window;
+    }
     surface.well(p, window, 4);
     let tenths = value.map(|v| (v * 10.0).round() as u32);
     for i in 0..4u32 {
@@ -173,10 +192,25 @@ pub fn switch(ui: &mut Ui, m: &mut Motion, width: f32, on: &mut bool, text: impl
     let down = m.to((r.id, "down"), r.is_pointer_button_down_on() as u8 as f32, QUICK).clamp(0.0, 1.0);
     let p = ui.painter();
     p.text(rect.left_center(), Align2::LEFT_CENTER, text, body(13.5), LEGEND);
+    if flat() {
+        let track = Rect::from_center_size(pos2(rect.right() - 21.0, rect.center().y), vec2(40.0, 22.0));
+        let hover = m.to((r.id, "hover"), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);
+        let off = mix(Color32::from_rgb(0x2C, 0x2C, 0x2C), Color32::from_rgb(0x3A, 0x3A, 0x3A), hover);
+        p.rect_filled(track, CornerRadius::same(11), mix(off, LAMP, x));
+        // The grip gives a little under the finger, towards where it is going.
+        let long = 16.0 + 4.0 * down;
+        let left = egui::lerp(track.left() + 3.0..=track.right() - 3.0 - long, x);
+        let grip = Rect::from_min_size(pos2(left, track.top() + 3.0), vec2(long, 16.0));
+        p.rect_filled(grip, CornerRadius::same(8), mix(Color32::from_rgb(0xB4, 0xB4, 0xB4), Color32::WHITE, x));
+        if r.has_focus() {
+            p.rect_stroke(track.expand(2.5), CornerRadius::same(13), Stroke::new(1.5, LAMP), StrokeKind::Outside);
+        }
+        return r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(52.0, 21.0));
     let round = CornerRadius::same(10);
     p.rect_filled(track.translate(vec2(0.0, 1.0)), round, light(34));
-    p.rect_filled(track, round, WELL);
+    p.rect_filled(track, round, well());
     let grip = egui::lerp(track.left() + 10.5..=track.right() - 10.5, x);
     // The lit half is drawn whole and uncovered by the grip as it slides.
     let lit = p.with_clip_rect(Rect::from_min_max(track.min, pos2(grip, track.max.y)).intersect(p.clip_rect()));
@@ -188,7 +222,7 @@ pub fn switch(ui: &mut Ui, m: &mut Motion, width: f32, on: &mut bool, text: impl
     p.rect_stroke(track, round, Stroke::new(1.0, dark(120)), StrokeKind::Inside);
     let c = pos2(grip, track.center().y);
     p.circle_filled(c + vec2(0.0, 1.6), 10.8, dark(120));
-    p.circle_filled(c, 10.5, shade(CAP, 0.1));
+    p.circle_filled(c, 10.5, shade(cap_face(), 0.1));
     dome(p, c, 9.6, shade(LEGEND, -0.08 - 0.16 * down), shade(LEGEND, -0.36 - 0.1 * down));
     if r.has_focus() {
         p.rect_stroke(track.expand(2.5), CornerRadius::same(12), Stroke::new(1.5, LAMP), StrokeKind::Outside);

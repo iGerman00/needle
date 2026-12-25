@@ -15,7 +15,7 @@ use eframe::egui::{
 
 use crate::genie::clip;
 use crate::motion::Motion;
-use crate::theme::{PAPER, mix, shade};
+use crate::theme::{shade, sheet};
 
 /// Seconds until the tear has run across.
 const TEAR: f32 = 0.20;
@@ -86,13 +86,18 @@ impl Litter {
         }
     }
 
-    /// Once a frame, after everything else.
-    pub fn tend(&mut self, ctx: &egui::Context, m: &Motion) {
+    /// After everything else. `whole` once all of this frame is laid out: while the look
+    /// changes there are two layouts, and only the one in metal has the card. `papery` if
+    /// the look is, or was until now, one with cards at all.
+    pub fn tend(&mut self, ctx: &egui::Context, m: &Motion, whole: bool, papery: bool) {
         if m.reduced {
             *self = Self::default();
             return;
         }
-        if self.last.as_mut().is_some_and(|c| !std::mem::take(&mut c.fresh)) {
+        if !papery {
+            self.last = None;
+        }
+        if whole && self.last.as_mut().is_some_and(|c| !std::mem::take(&mut c.fresh)) {
             self.toss(ctx);
         }
         if self.balls.is_empty() {
@@ -275,7 +280,7 @@ impl Ball {
         if crumpled > 0.0 {
             soft_spot(p, shadow, self.radius * 1.25, crumpled);
         }
-        let paper = mix(PAPER, Color32::WHITE, 0.28);
+        let paper = sheet();
         let mut run = Mesh::default();
         for (_, i, c) in order {
             // Light from the upper left, by which way the patch faces.
@@ -365,6 +370,37 @@ mod tests {
             let [x, y, _] = b.corner(i);
             assert!(pos2(x, y).distance(b.at) <= b.radius * 1.01);
         }
+    }
+
+    #[test]
+    fn a_change_of_look_leaves_the_card_alone() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let m = Motion::default();
+        let mut litter = Litter::default();
+        let lay = |litter: &mut Litter| {
+            let rect = Rect::from_min_size(pos2(900.0, 500.0), vec2(290.0, 150.0));
+            litter.last = Some(Card { path: "a".into(), shapes: Vec::new(), rect, cover: None, out: 1.0, fresh: true });
+        };
+        // Metal first, then black, as when it burns; then the other way round.
+        for _ in 0..3 {
+            lay(&mut litter);
+            litter.tend(&ctx, &m, false, true);
+            litter.tend(&ctx, &m, true, true);
+        }
+        for _ in 0..3 {
+            litter.tend(&ctx, &m, false, true);
+            lay(&mut litter);
+            litter.tend(&ctx, &m, true, true);
+        }
+        assert!(litter.balls.is_empty() && litter.last.is_some());
+        // All black: the card is gone without a fuss.
+        litter.tend(&ctx, &m, true, false);
+        assert!(litter.balls.is_empty() && litter.last.is_none());
+        lay(&mut litter);
+        litter.tend(&ctx, &m, true, true);
+        litter.tend(&ctx, &m, true, true);
+        assert_eq!(litter.balls.len(), 1);
     }
 
     #[test]

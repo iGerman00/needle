@@ -24,6 +24,8 @@ use crate::glyphs::Glyphs;
 use crate::litter::Litter;
 use crate::deck::{self, Record, Turntable};
 use crate::stage::{self, Change, Ghost};
+use crate::burn::Burn;
+use crate::update::{self, Updates};
 use crate::theme::{self, *};
 use crate::view::{self, Column, Filter, Reading};
 use crate::widgets::{self, icons};
@@ -123,6 +125,8 @@ pub struct App {
     /// Cards torn off and thrown away.
     pub litter: Litter,
     pub table: Turntable,
+    burn: Burn,
+    updates: Updates,
     /// The one on an empty page.
     idle_table: Turntable,
     pub cover: Cover,
@@ -148,7 +152,7 @@ enum Choice {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, settings: Settings, extra: Vec<PathBuf>, listener: Option<link::Listener>) -> Self {
-        let surface = Surface::install(&cc.egui_ctx);
+        let surface = Surface::install(&cc.egui_ctx, settings.boring);
         let ctx = cc.egui_ctx.clone();
         // Results arrive in bursts; a short delay folds them into one frame.
         let wake = Arc::new(move || ctx.request_repaint_after(Duration::from_millis(40)));
@@ -199,7 +203,7 @@ impl App {
             loop_on: false,
             loop_open: false,
             knob_turn: 12.0,
-            knob_color: CAP,
+            knob_color: cap_face(),
             counts: [0; Kind::ALL.len()],
             form_counts: [0; 3],
             arranged: Instant::now(),
@@ -236,6 +240,8 @@ impl App {
             glyphs: Glyphs::default(),
             litter: Litter::default(),
             table: Turntable::default(),
+            burn: Burn::default(),
+            updates: Updates::default(),
             idle_table: Turntable::default(),
             cover: Cover::default(),
             guessed: HashSet::new(),
@@ -870,6 +876,9 @@ impl App {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
+            if update::newer(&self.settings.latest, update::HERE) {
+                ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.0, LAMP);
+            }
             let compact = ui.ctx().content_rect().width() < settings::WIDE;
             let popup = crate::correct::popup(&r, 292.0);
             // The small window can be shorter than the settings, which then scroll.
@@ -1009,6 +1018,11 @@ impl App {
         if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.reduce_motion, "Reduce motion").changed() {
             self.motion.reduced = self.settings.reduce_motion;
         }
+        let boring = deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.boring, "I am boring (OLED black)").tip("Flat and black, without the metal, paper and lamps.");
+        self.burn.warm(ui.ctx());
+        if boring.changed() && !self.motion.reduced {
+            self.burn.light(!self.settings.boring, boring.rect.right_center() - vec2(27.0, 0.0));
+        }
         if !self.desktop.is_wayland() && deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.on_top, "Keep above other windows").changed() {
             self.keep_on_top(ui.ctx());
         }
@@ -1052,7 +1066,49 @@ impl App {
                 self.dirty = true;
             }
         });
-        ui.label(RichText::new(concat!("Needle ", env!("CARGO_PKG_VERSION"))).color(FAINT).size(12.0));
+        ui.separator();
+        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.updates, "Look for updates").tip("Asks GitHub once a day whether there is a newer Needle. Nothing about you or your sounds is sent, and nothing is installed.");
+        ui.horizontal(|ui| {
+            let newer = update::newer(&self.settings.latest, update::HERE);
+            let state = match self.updates.last {
+                _ if self.updates.asking() => ", asking GitHub…",
+                _ if newer => "",
+                Some(update::Outcome::Current) => ", up to date",
+                Some(update::Outcome::Unreachable) => ", GitHub did not answer",
+                _ => "",
+            };
+            ui.label(RichText::new(format!("Needle {}{state}", update::HERE)).color(QUIET).size(12.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if newer {
+                    let text = format!("Get {}", self.settings.latest);
+                    if widgets::lamp_button(ui, &mut self.motion, vec2(92.0, 26.0), &text, true, LAMP).tip("Opens the download page").clicked() && opener::open_browser(update::PAGE).is_err() {
+                        self.say(format!("Could not open {}", update::PAGE));
+                    }
+                } else if widgets::lamp_button(ui, &mut self.motion, vec2(92.0, 26.0), "Check now", false, LAMP).clicked() {
+                    self.ask_for_updates(ui.ctx());
+                }
+            });
+        });
+    }
+
+    fn ask_for_updates(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.updates.ask(move || ctx.request_repaint());
+    }
+
+    fn look_for_updates(&mut self, ctx: &egui::Context) {
+        if let Some(version) = self.updates.heard() {
+            if update::newer(&version, update::HERE) && version != self.settings.latest {
+                self.say(format!("Needle {version} is out. Get it from the settings."));
+            }
+            self.settings.latest = version;
+        }
+        let now = update::now();
+        if self.settings.updates && update::due(self.settings.asked, now) {
+            // Counts even without an answer, so that being offline does not mean asking all day.
+            self.settings.asked = now;
+            self.ask_for_updates(ctx);
+        }
     }
 
     fn quick_key_setting(&mut self, ui: &mut Ui) {
@@ -1202,12 +1258,16 @@ impl App {
             p.rect_stroke(rect, 4, Stroke::new(1.5, LAMP), StrokeKind::Inside);
         }
         let lamp = pos2(rect.left() + 11.0, rect.center().y);
-        if lit > 0.01 {
+        if lit > 0.01 && !flat() {
             p.add(egui::Shadow { offset: [0, 0], blur: 9, spread: 1, color: LAMP.gamma_multiply(0.55 * lit) }.as_shape(Rect::from_center_size(lamp, vec2(6.0, 6.0)), CornerRadius::same(3)));
         }
-        p.circle_filled(lamp + vec2(0.0, 0.8), 3.8, light(28));
-        p.circle_filled(lamp, 3.6, dark(150));
-        p.circle_filled(lamp, 2.7, mix(theme::shade(LAMP, -0.68), LAMP, lit));
+        if flat() {
+            p.circle_filled(lamp, 2.7, mix(cap_face(), LAMP, lit));
+        } else {
+            p.circle_filled(lamp + vec2(0.0, 0.8), 3.8, light(28));
+            p.circle_filled(lamp, 3.6, dark(150));
+            p.circle_filled(lamp, 2.7, mix(theme::shade(LAMP, -0.68), LAMP, lit));
+        }
         let mut cross = false;
         let right = if removable && r.hovered() {
             let x = Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(20.0, 20.0));
@@ -1395,7 +1455,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
-        self.motion.begin(ctx.input(|i| i.stable_dt));
+        // egui may lay a frame out twice; time passes only once.
+        let second = ctx.current_pass_index() > 0;
+        self.motion.begin(if second { 0.0 } else { ctx.input(|i| i.stable_dt) });
+        let look = self.burn.look(self.settings.boring, second, self.motion.dt());
+        if look != flat() {
+            Surface::dress(ctx, look);
+            ui.set_style(ctx.global_style());
+        }
+        self.look_for_updates(ctx);
         if self.lib.poll() {
             self.results_changed = true;
         }
@@ -1519,12 +1587,14 @@ impl eframe::App for App {
         let t = self.motion.to("drop", hovering as u8 as f32, QUICK).clamp(0.0, 1.0);
         if t > 0.01 {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
-            p.rect_filled(list, 6, WELL.gamma_multiply(0.88 * t));
+            p.rect_filled(list, 6, well().gamma_multiply(0.88 * t));
             p.rect_stroke(list, 6, Stroke::new(2.5, LAMP.gamma_multiply(t)), StrokeKind::Inside);
             p.text(list.center(), Align2::CENTER_CENTER, if self.settings.checking { "Drop to check" } else { "Drop to add" }, body(22.0), LEGEND.gamma_multiply(t));
         }
 
-        self.litter.tend(ctx, &self.motion);
+        let changing = self.burn.burning();
+        self.litter.tend(ctx, &self.motion, second || !changing, changing || !flat());
+        self.burn.draw(ctx, second);
         if self.motion.moving() {
             ctx.request_repaint();
         }
@@ -1547,7 +1617,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        PLATE.to_normalized_gamma_f32()
+        plate().to_normalized_gamma_f32()
     }
 
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {

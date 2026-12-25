@@ -1,12 +1,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod burn;
 mod card;
 mod correct;
 mod deck;
 mod desktop;
 mod genie;
 mod glyphs;
+mod haze;
 mod list;
 mod litter;
 mod motion;
@@ -17,6 +19,7 @@ mod settings;
 mod stage;
 mod strip;
 mod theme;
+mod update;
 mod view;
 mod widgets;
 

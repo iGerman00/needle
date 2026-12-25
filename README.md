@@ -10,7 +10,7 @@
 
 ![The Needle window: a list of sounds with their key, BPM, length and loudness](docs/window.webp)
 
-Add a folder and Needle analyses it in the background. Search it, sort it, play it, and drag what you like into your DAW. Everything runs offline, and your audio files are never changed.
+Add a folder and Needle analyses it in the background. Search it, sort it, play it, and drag what you like into your DAW. Your sounds never leave your computer and are never changed. It works offline (except optional auto-updates)
 
 **Download: [needle.igerman.cc](https://needle.igerman.cc)**
 

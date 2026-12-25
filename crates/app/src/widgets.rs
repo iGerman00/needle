@@ -48,10 +48,10 @@ pub fn lamp_button(ui: &mut Ui, m: &mut Motion, size: Vec2, text: &str, on: bool
     let hover = m.to((r.id, "hover"), (r.hovered() && enabled) as u8 as f32, QUICK).clamp(0.0, 1.0);
     let down = m.to((r.id, "down"), r.is_pointer_button_down_on() as u8 as f32, QUICK).clamp(0.0, 1.0);
     let p = ui.painter();
-    if lit > 0.01 {
+    if lit > 0.01 && !flat() {
         p.add(egui::Shadow { offset: [0, 0], blur: 11, spread: 0, color: color.gamma_multiply(0.30 * lit) }.as_shape(rect, CornerRadius::same(4)));
     }
-    cap(p, rect, down, mix(shade(CAP, 0.07 * hover), color, lit * 0.93));
+    cap(p, rect, down, mix(shade(cap_face(), 0.07 * hover), color, lit * 0.93));
     ring(p, &r, rect, 4);
     let ink = if enabled { mix(LEGEND, INK, lit) } else { FAINT };
     p.text(rect.center() + vec2(0.0, down * 1.2), Align2::CENTER_CENTER, text, legend(13.0), ink);
@@ -60,6 +60,10 @@ pub fn lamp_button(ui: &mut Ui, m: &mut Motion, size: Vec2, text: &str, on: bool
 
 fn cap(p: &Painter, rect: Rect, down: f32, face: Color32) {
     let r = CornerRadius::same(4);
+    if flat() {
+        p.rect_filled(rect, r, shade(face, -0.25 * down));
+        return;
+    }
     p.rect_filled(rect.expand(1.0), CornerRadius::same(5), dark(95));
     p.rect_filled(rect.translate(vec2(0.0, 1.0 - down)), r, shade(face, -0.45));
     let top = rect.translate(vec2(0.0, down * 1.2 - 0.6));
@@ -163,16 +167,26 @@ pub fn hour_angle(hour: f32) -> f32 {
 
 /// Small knob seen from above. `hour` turns the pointer, colour comes from the key.
 pub fn knob(p: &Painter, c: Pos2, r: f32, hour: f32, color: Color32) {
-    p.circle_filled(c + vec2(0.0, r * 0.14), r * 1.06, dark(110));
-    p.circle_filled(c, r, shade(color, -0.42));
-    p.circle_filled(c - vec2(0.0, r * 0.05), r * 0.86, color);
+    if flat() {
+        p.circle_filled(c, r * 0.7, color);
+    } else {
+        p.circle_filled(c + vec2(0.0, r * 0.14), r * 1.06, dark(110));
+        p.circle_filled(c, r, shade(color, -0.42));
+        p.circle_filled(c - vec2(0.0, r * 0.05), r * 0.86, color);
+    }
     let a = hour_angle(hour);
     let d = vec2(a.cos(), a.sin());
-    p.line_segment([c + d * r * 0.18, c + d * r * 0.92], Stroke::new((r * 0.2).max(1.6), Color32::WHITE));
+    if !flat() {
+        p.line_segment([c + d * r * 0.18, c + d * r * 0.92], Stroke::new((r * 0.2).max(1.6), Color32::WHITE));
+    }
 }
 
 /// The big knob: skirt, knurling, lit cap.
 pub fn big_knob(p: &Painter, c: Pos2, r: f32, hour: f32, color: Color32) {
+    if flat() {
+        p.circle_filled(c, r * 0.7, color);
+        return;
+    }
     p.add(egui::Shadow { offset: [0, 6], blur: 16, spread: 0, color: dark(140) }.as_shape(Rect::from_center_size(c, Vec2::splat(r * 1.7)), CornerRadius::same(r as u8)));
     p.circle_filled(c, r, Color32::from_rgb(0x1B, 0x1D, 0x1E));
     let turn = hour_angle(hour);
@@ -221,7 +235,7 @@ pub fn fader(ui: &mut Ui, m: &mut Motion, id: &str, size: Vec2, value: Option<f3
     p.rect_filled(track.translate(vec2(1.0, 0.0)), 2, light(18));
     p.rect_filled(track, 2, Color32::from_rgb(0x12, 0x13, 0x14));
     let y = egui::lerp(track.bottom()..=track.top(), x);
-    let face = if value.is_some() { color } else { CAP };
+    let face = if value.is_some() { color } else { cap_face() };
     let handle = Rect::from_center_size(pos2(track.center().x, y), vec2(19.0, 25.0));
     p.add(egui::Shadow { offset: [0, 4], blur: 7, spread: 0, color: dark(130) }.as_shape(handle, CornerRadius::same(3)));
     p.rect_filled(handle, 3, shade(face, -0.42));
@@ -232,6 +246,23 @@ pub fn fader(ui: &mut Ui, m: &mut Motion, id: &str, size: Vec2, value: Option<f3
     p.hline(handle.x_range().shrink(1.0), y, Stroke::new(1.6, Color32::WHITE));
     p.text(pos2(rect.center().x, rect.bottom() - 9.0), Align2::CENTER_CENTER, name, legend(12.0), if r.hovered() { LEGEND } else { QUIET });
     if value.is_some() {
+        r.tip(format!("{name} {:.0}. {help}", v * 100.0));
+    }
+}
+
+/// A reading as a plain bar, in place of the fader.
+pub fn bar(ui: &mut Ui, m: &mut Motion, id: &str, size: Vec2, value: Option<f32>, name: &str, help: &str) {
+    let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
+    let v = value.unwrap_or(0.0).clamp(0.0, 1.0);
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{name} {:.0}", v * 100.0)));
+    let x = m.to(("fader", id), v, crate::motion::SMOOTH).clamp(0.0, 1.0);
+    let p = ui.painter();
+    p.text(rect.left_center(), Align2::LEFT_CENTER, name, legend(13.0), if r.hovered() { LEGEND } else { QUIET });
+    let track = Rect::from_min_max(pos2(rect.left() + 56.0, rect.center().y - 2.0), pos2(rect.right() - 32.0, rect.center().y + 2.0));
+    p.rect_filled(track, 2, cap_face());
+    p.rect_filled(track.with_max_x(egui::lerp(track.x_range(), x)), 2, LEGEND);
+    if value.is_some() {
+        p.text(rect.right_center(), Align2::RIGHT_CENTER, format!("{:.0}", v * 100.0), legend(13.0), LEGEND);
         r.tip(format!("{name} {:.0}. {help}", v * 100.0));
     }
 }
@@ -250,11 +281,27 @@ pub fn vu_meter(ui: &mut Ui, m: &mut Motion, surface: &Surface, size: Vec2, leve
     let x = m.to("needle", if awake { deflection(vu.min(4.5)) + if vu > 3.0 { 0.03 } else { 0.0 } } else { -0.045 }, NEEDLE).clamp(-0.06, 1.06);
 
     let p = ui.painter();
+    if flat() {
+        let track = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), pos2(rect.right(), rect.top() + 12.0));
+        let zero = egui::lerp(track.x_range(), deflection(0.0));
+        let end = egui::lerp(track.x_range(), x.clamp(0.0, 1.0));
+        p.rect_filled(track, 2, cap_face());
+        p.rect_filled(track.with_max_x(end.min(zero)), 2, LEGEND);
+        if end > zero {
+            p.rect_filled(Rect::from_x_y_ranges(zero..=end, track.y_range()), 2, RED);
+        }
+        for (vu, name) in [(-20.0, "−20"), (-10.0, "−10"), (-5.0, "−5"), (-3.0, "−3"), (0.0, "0"), (3.0, "+3")] {
+            let align = if vu == 3.0 { Align2::RIGHT_CENTER } else { Align2::CENTER_CENTER };
+            p.text(pos2(egui::lerp(track.x_range(), deflection(vu)), track.bottom() + 12.0), align, name, legend(11.5), if vu > 0.0 { RED } else { QUIET });
+        }
+        r.tip("Average level of the preview. 0 VU is −14 dBFS.");
+        return;
+    }
     let bezel = CornerRadius::same(7);
     p.rect_filled(rect.translate(vec2(0.0, 1.0)), bezel, light(30));
     p.rect_filled(rect, bezel, Color32::from_rgb(0x16, 0x17, 0x18));
     let card = rect.shrink(6.0);
-    let paper = mix(shade(PAPER, -0.50), PAPER, 0.25 + 0.75 * bulb);
+    let paper = mix(shade(paper(), -0.50), paper(), 0.25 + 0.75 * bulb);
     p.rect_filled(card, 3, paper);
     let p = &p.with_clip_rect(card.intersect(ui.clip_rect()));
     // Bulb behind the lower edge.
@@ -345,7 +392,7 @@ pub fn key_wheel(ui: &mut Ui, m: &mut Motion, size: f32, chosen: Option<needle_c
             let key = Key::from_camelot(hour, mode);
             let on = !dim || chosen.is_none_or(|k| k == key || (neighbours && k.mixes_with(key)));
             let t = m.to(("wheel", dim, key.index()), if on { 1.0 } else { 0.22 } + if hover == Some(key) { 0.25 } else { 0.0 }, QUICK);
-            let color = mix(WELL, hour_color(hour, mode == Mode::Minor), t.min(1.0));
+            let color = mix(well(), hour_color(hour, mode == Mode::Minor), t.min(1.0));
             let color = if t > 1.0 { shade(color, (t - 1.0) * 0.9) } else { color };
             let (from, to) = (hour_angle(hour as f32 - 0.5) + 0.018, hour_angle(hour as f32 + 0.5) - 0.018);
             let mut mesh = egui::Mesh::default();
