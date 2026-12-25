@@ -148,6 +148,14 @@
     letGo(b, Math.cos(a) * force, Math.sin(a) * force);
   }
 
+  // Most of these stay the same from one frame to the next.
+  const worn = new Map();
+  function dress(element, property, value) {
+    if (worn.get(element) === value) return;
+    worn.set(element, value);
+    element.style[property] = value;
+  }
+
   function draw() {
     const t = tracks[at], live = (playing || jam > 0) && seen;
     const part = time / t.length, percent = Math.round(part * 100);
@@ -158,7 +166,7 @@
     // Jammed, it beats against the end stop.
     $("hand").setAttribute("transform", `rotate(${(clamp(jam ? x + Math.random() * 0.03 : x, -0.06, 1.06) - 0.5) * 89.4} 152 156.5)`);
     const bulb = clamp(to("bulb", live ? (jam ? 0.75 + 0.25 * Math.sin(jam * 12) : 1) : 0, [9, 1], 0));
-    $("paper").style.fill = rgb(mix(PAPER.map((c) => c / 2), PAPER, 0.25 + 0.75 * bulb));
+    dress($("paper"), "fill", rgb(mix(PAPER.map((c) => c / 2), PAPER, 0.25 + 0.75 * bulb)));
     $("glow").style.opacity = bulb;
 
     const row = rows[at].parentElement;
@@ -169,21 +177,22 @@
     bars.forEach((bar, i) => {
       const up = clamp(grown * 1.7 - i / bars.length * 0.7, 0, 1.08);
       const shiver = jam ? 0.6 + 0.4 * Math.sin(i * 0.9 + jam * 34) : 1;
-      bar.style.transform = `scaleY(${shiver * Math.max(Math.sqrt(t.peaks[i] / 100), 0.03) * up})`;
-      bar.className = i / bars.length < part ? "done" : "";
+      dress(bar, "transform", `scaleY(${(shiver * Math.max(Math.sqrt(t.peaks[i] / 100), 0.03) * up).toFixed(3)})`);
+      const done = i / bars.length < part;
+      if (bar.classList.contains("done") !== done) bar.classList.toggle("done", done);
     });
     head.style.left = `calc(10px + (100% - 20px) * ${part})`;
 
     const angle = to("knob", turn + (jam ? 1.2 * Math.sin(jam * 21) : 0), FLYING), lit = clamp(to("colour", t.cam ? 1 : 0, SMOOTH));
-    $("cap").style.fill = rgb(mix(CAP, color, lit));
+    dress($("cap"), "fill", rgb(mix(CAP, color, lit)));
     $("knob").setAttribute("transform", `rotate(${angle * 30} 50 50)`);
     ticks.forEach((tick, h) => {
       const off = Math.abs((((angle - h + 6) % 12) + 12) % 12 - 6);
-      tick.style.stroke = rgb(mix([150, 152, 150], LAMP, (1 - Math.min(off, 1)) * lit));
+      dress(tick, "stroke", rgb(mix([150, 152, 150], LAMP, (1 - Math.min(off, 1)) * lit)));
     });
 
     const digits = jam ? spun.join("") : String(t.bpm).padStart(3, " ") + "0";
-    wheels.forEach((w, i) => { w.style.transform = `translateY(${-38 * (to("digit" + i, digits[i] === " " ? -1 : +digits[i], [15 - i, 0.74], -1) + 1)}px)`; });
+    wheels.forEach((w, i) => { dress(w, "transform", `translateY(${-38 * (to("digit" + i, digits[i] === " " ? -1 : +digits[i], [15 - i, 0.74], -1) + 1)}px)`); });
 
     drawRecord(live && !still.matches, live || time > 0.001 ? part : null);
     const out = to("card", 1, SMOOTH, 0);
@@ -269,7 +278,9 @@
 
   // The old card is torn off, crumpled and thrown (crates/app/src/litter.rs), here into
   // a bin that pops up for it.
-  const TEAR = 0.20, FROM = 0.15, FOR = 0.30, THROWN = 0.27, GRAVITY = 2500, PATCH = 20;
+  const TEAR = 0.20, FROM = 0.15, FOR = 0.30, THROWN = 0.27, GRAVITY = 2500;
+  // Phones fold the card into fewer, larger pieces, and spin a picture of the finished ball.
+  const small = matchMedia("(pointer: coarse)"), patch = () => small.matches ? 30 : 20;
   const ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
   const fold = (x) => 4 * Math.abs(x - Math.floor(x + 0.5)) - 1;
   const balls = [];
@@ -291,7 +302,7 @@
     const h = hero.getBoundingClientRect(), r = $("tag").getBoundingClientRect();
     const w = r.width, tall = r.height, x = r.left - h.left, y = r.top - h.top;
     const slot = box.querySelector(".slip").getBoundingClientRect().top - h.top + 3;
-    const nx = Math.max(Math.ceil(w / PATCH), 2), ny = Math.max(Math.ceil(tall / PATCH), 2);
+    const nx = Math.max(Math.ceil(w / patch()), 2), ny = Math.max(Math.ceil(tall / patch()), 2);
     const radius = Math.sqrt(w * tall) * 0.14, chance = [], folded = [];
     for (let i = 0; i < (nx + 1) * (ny + 1); i++) {
       const u = i % (nx + 1) / nx, v = Math.floor(i / (nx + 1)) / ny, any = () => Math.random() - 0.5;
@@ -364,7 +375,7 @@
     c.translate(size / 2 - b.x, size / 2 - b.y);
     crumple(c, b);
     b.still = { picture, size, turn: b.turn };
-    b.sheet = null;
+    b.sheet = b.pattern = null;
   }
   function settle(b) {
     freeze(b);
@@ -444,6 +455,7 @@
   function crumple(c, b) {
     const corners = b.folded.map((_, i) => corner(b, i)), crumpled = ease((b.time - FROM) / FOR);
     const w = b.w / b.nx, h = b.tall / b.ny, scale = b.sheet.width / b.w, order = [];
+    b.pattern ??= c.createPattern(b.sheet, "repeat");
     for (let i = 0; i < b.nx * b.ny; i++) {
       const k = Math.floor(i / b.nx) * (b.nx + 1) + i % b.nx, q = [corners[k], corners[k + 1], corners[k + b.nx + 1], corners[k + b.nx + 2]];
       order.push([q[0][2] + q[1][2] + q[2][2] + q[3][2], i, q]);
@@ -463,14 +475,17 @@
       c.fill(); c.stroke();
       if (!front) continue;
       const sx = i % b.nx * w, sy = Math.floor(i / b.nx) * h;
+      // Each half is a triangle cut from the sheet, in the sheet's own pixels. Filling it with
+      // the sheet as a pattern spares a clip, and those are what phones are slowest at.
+      c.fillStyle = b.pattern;
       for (const [o, ex, ey, far] of [[p, q, r, false], [s, r, q, true]]) {
-        c.save();
-        c.beginPath(); c.moveTo(o[0], o[1]); c.lineTo(ex[0], ex[1]); c.lineTo(ey[0], ey[1]); c.closePath();
-        c.clip();
         // The second half is laid from the opposite corner.
-        const f = far ? -1 : 1;
-        c.transform(f * (ex[0] - o[0]) / w, f * (ex[1] - o[1]) / w, f * (ey[0] - o[0]) / h, f * (ey[1] - o[1]) / h, o[0], o[1]);
-        c.drawImage(b.sheet, sx * scale, sy * scale, w * scale, h * scale, far ? -w : 0, far ? -h : 0, w, h);
+        const f = far ? -1 : 1, x = (sx + (far ? w : 0)) * scale, y = (sy + (far ? h : 0)) * scale, W = f * w * scale, H = f * h * scale;
+        const xx = (ex[0] - o[0]) / W, xy = (ex[1] - o[1]) / W, yx = (ey[0] - o[0]) / H, yy = (ey[1] - o[1]) / H;
+        c.save();
+        c.transform(xx, xy, yx, yy, o[0] - xx * x - yx * y, o[1] - xy * x - yy * y);
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + W, y); c.lineTo(x, y + H); c.closePath();
+        c.fill();
         c.restore();
       }
       if (bright < 1) { quad(); c.fillStyle = `rgb(20 14 6 / ${(1 - bright) * 0.9})`; c.fill(); }
@@ -505,15 +520,22 @@
     if (near) { c.translate(0, -1.4); hoop(1, 1, "rgb(255 255 255 / .38)"); c.translate(0, 1.4); }
   }
 
-  let painted = false, aloft = false;
+  let painted = "", aloft = false, ceiling = 0;
   function litter() {
-    if (!balls.length && !binUp && !painted && !aloft) return;
-    const EDGE = 60, W = hero.clientWidth, H = hero.clientHeight, c = sharp($("litter"), W + EDGE, H), bin = place();
-    c.clearRect(0, 0, W + EDGE, H);
-    c.translate(EDGE, 0);
+    // Paper at rest stays painted. Drawing it again on every frame would only warm the phone.
+    const EDGE = 60, W = hero.clientWidth, H = hero.clientHeight, heap = balls.filter((b) => b.rest).length;
+    const scene = `${W} ${H} ${binUp} ${heap}`;
+    if (heap === balls.length && !aloft && scene === painted && ["bin", "lean", "squash", "hop"].every((n) => !springs[n]?.v)) return;
+    painted = scene;
+    // It covers no more of the hero than the paper can reach.
+    const top = Math.max(Math.floor(box.querySelector(".slip").getBoundingClientRect().top - hero.getBoundingClientRect().top - 400), 0);
+    if (top !== ceiling) $("litter").style.top = `${ceiling = top}px`;
+    const c = sharp($("litter"), W + EDGE, H - top), bin = place();
+    c.clearRect(0, 0, W + EDGE, H - top);
+    c.translate(EDGE, -top);
     // Each ball decides for itself, as one may fill the bin for the next.
     for (const b of balls) if (!b.rest && !b.loose) fall(b, bin);
-    const many = balls.filter((b) => !b.rest && !b.loose).length > 4;
+    const many = small.matches || balls.filter((b) => !b.rest && !b.loose).length > 4;
     const size = to("bin", binUp ? 1 : 0, FLYING, 0), lean = to("lean", 0, [17, 0.22]), squash = to("squash", 0, [24, 0.35]);
     const hop = Math.min(to("hop", 0, [19, 0.35]), 0);
     if (size > 0.02) {
@@ -522,7 +544,7 @@
       basket(c, false);
       for (const b of balls) if (b.rest) stamp(c, b);
       c.translate(-bin.x, -bin.y);
-      for (const b of balls) if (b.slot && !b.rest) { if (b.still) stamp(c, b); else crumple(c, b); }
+      for (const b of balls) if (b.slot && !b.rest) { if (many) freeze(b); if (b.still) stamp(c, b); else crumple(c, b); }
       c.translate(bin.x, bin.y);
       basket(c, true);
       c.restore();
@@ -552,7 +574,6 @@
       }
       aloft = loose.length > 0;
     }
-    painted = balls.length > 0 || binUp;
     if (balls.some((b) => !b.rest) || aloft) moving = true;
   }
 
@@ -631,7 +652,7 @@
     e.preventDefault();
     seek(go);
   });
-  addEventListener("resize", () => { printCard(tracks[at].card); springs.card = { x: 1, v: 0 }; delete springs.pick; wake(); });
+  addEventListener("resize", () => { painted = ""; printCard(tracks[at].card); springs.card = { x: 1, v: 0 }; delete springs.pick; wake(); });
   still.addEventListener("change", wake);
 
   // It stops while scrolled out of view. The card needs its lettering first.
