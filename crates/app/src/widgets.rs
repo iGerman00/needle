@@ -66,9 +66,22 @@ pub mod icons {
         p.add(Shape::convex_polygon(vec![c + vec2(-4.0, -6.0), c + vec2(6.5, 0.0), c + vec2(-4.0, 6.0)], ink, Stroke::NONE));
     }
 
+    /// A block of whole pixels, so that equal ones come out equal wherever they are.
+    fn block(c: Pos2, size: Vec2, scale: f32) -> Rect {
+        let pixels = (size * scale).round().max(Vec2::splat(1.0));
+        let corner = (c.to_vec2() * scale - pixels / 2.0).round();
+        Rect::from_min_size((corner / scale).to_pos2(), pixels / scale)
+    }
+
+    pub(super) fn pause_bars(c: Pos2, scale: f32) -> [Rect; 2] {
+        let left = block(c - vec2(3.2, 0.0), vec2(3.4, 11.0), scale);
+        let step = (6.4 * scale).round() / scale;
+        [left, left.translate(vec2(step, 0.0))]
+    }
+
     pub fn pause(p: &Painter, c: Pos2, ink: Color32) {
-        for x in [-3.2, 3.2] {
-            p.rect_filled(Rect::from_center_size(c + vec2(x, 0.0), vec2(3.4, 11.0)), 1, ink);
+        for bar in pause_bars(c, p.pixels_per_point()) {
+            p.rect_filled(bar, 1, ink);
         }
     }
 
@@ -84,7 +97,7 @@ pub mod icons {
     pub fn sliders(p: &Painter, c: Pos2, ink: Color32) {
         for (x, y) in [(-5.0, 2.0), (0.0, -2.5), (5.0, 1.0)] {
             p.vline(c.x + x, c.y - 6.0..=c.y + 6.0, Stroke::new(1.3, ink));
-            p.rect_filled(Rect::from_center_size(c + vec2(x, y), vec2(4.6, 3.2)), 1, ink);
+            p.rect_filled(block(c + vec2(x, y), vec2(4.6, 3.2), p.pixels_per_point()), 1, ink);
         }
     }
 
@@ -334,4 +347,24 @@ pub fn key_wheel(ui: &mut Ui, m: &mut Motion, size: f32, chosen: Option<needle_c
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if r.clicked() { r.interact_pointer_pos().and_then(hit) } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_bars_match_at_every_scale() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0] {
+            for i in 0..200 {
+                let c = pos2(300.0 + i as f32 * 0.037, 40.0 + i as f32 * 0.053);
+                let edges = icons::pause_bars(c, scale).map(|b| [b.left(), b.right(), b.top(), b.bottom()].map(|v| v * scale));
+                for v in edges.as_flattened() {
+                    assert!((v - v.round()).abs() < 0.01, "{v} is between pixels at {scale}");
+                }
+                let [a, b] = edges.map(|e| (e[1] - e[0]).round());
+                assert_eq!(a, b, "at {scale}");
+            }
+        }
+    }
 }

@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "needle"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arboard",
  "cpal",
@@ -2419,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "needle-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "needle-core",
  "needle-library",
@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "needle-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "realfft",
  "serde",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "needle-library"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "needle-core",
