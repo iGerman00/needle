@@ -716,6 +716,10 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        // Like the red button, so it goes to the menu bar if that is where closing leads.
+        if cfg!(target_os = "macos") && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if self.leaving.is_some() {
             return self.answer_keys(ctx);
         }

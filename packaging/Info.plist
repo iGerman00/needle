@@ -10,4 +10,9 @@
   <key>CFBundleVersion</key><string>1.0.0</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>Needle reads the sounds in folders you add to it. Nothing leaves your Mac.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Needle reads the sounds in folders you add to it. Nothing leaves your Mac.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Needle reads the sounds in folders you add to it. Nothing leaves your Mac.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Needle reads the sounds in folders you add to it. Nothing leaves your Mac.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Needle reads the sounds in folders you add to it. Nothing leaves your Mac.</string>
 </dict></plist>

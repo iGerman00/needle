@@ -440,12 +440,25 @@ impl Library {
     }
 }
 
+/// Places in a Mac's home folder that make the system ask for permission and hold no
+/// sample library. Skipped on the way through, but not when they were asked for.
+fn off_limits(path: &Path, root: &Path, home: &Path) -> bool {
+    const LIBRARIES: [&str; 4] = ["photoslibrary", "photolibrary", "musiclibrary", "tvlibrary"];
+    let system = home.join("Library");
+    let in_system = path.parent() == Some(&system) && !root.starts_with(&system) && path.file_name().is_some_and(|n| n != "Audio");
+    in_system || path != root && path.extension().is_some_and(|e| LIBRARIES.iter().any(|l| e.eq_ignore_ascii_case(l)))
+}
+
 fn scan(root: usize, path: &Path, tx: &Sender<Event>, wake: &Wake) {
+    // A Mac asks once for each thread waiting at the same folder, so there they take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = cfg!(target_os = "macos").then(|| TURN.lock());
+    let home = if cfg!(target_os = "macos") { std::env::home_dir() } else { None };
     let missing = !path.exists();
     let mut batch = Vec::new();
     let walk = walkdir::WalkDir::new(path).follow_links(false).sort_by_file_name().into_iter().filter_entry(|e| {
         let name = e.file_name().to_string_lossy();
-        e.depth() == 0 || !(name.starts_with('.') || name == "__MACOSX" || name == "$RECYCLE.BIN" || name == "System Volume Information")
+        e.depth() == 0 || !(name.starts_with('.') || name == "__MACOSX" || name == "$RECYCLE.BIN" || name == "System Volume Information" || home.as_ref().is_some_and(|h| off_limits(e.path(), path, h)))
     });
     for entry in walk.flatten() {
         if !entry.file_type().is_file() || !decode::is_supported(entry.path()) {
@@ -464,4 +477,21 @@ fn scan(root: usize, path: &Path, tx: &Sender<Event>, wake: &Wake) {
     let _ = tx.send(Event::Found(root, batch));
     let _ = tx.send(Event::Scanned { root, missing });
     wake();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_out_of_private_mac_folders() {
+        let off = |path: &str, root: &str| off_limits(Path::new(path), Path::new(root), Path::new("/Users/me"));
+        assert!(off("/Users/me/Library/Containers", "/Users/me"));
+        assert!(off("/Users/me/Pictures/Photos Library.photoslibrary", "/Users/me/Pictures"));
+        assert!(!off("/Users/me/Library", "/Users/me"));
+        assert!(!off("/Users/me/Library/Audio", "/Users/me"));
+        assert!(!off("/Users/me/Library/Audio/Apple Loops", "/Users/me"));
+        assert!(!off("/Users/me/Library/Samples", "/Users/me/Library"));
+        assert!(!off("/Users/me/Downloads/Library/Kicks", "/Users/me"));
+    }
 }

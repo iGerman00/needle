@@ -24,6 +24,7 @@ Add a folder and Needle analyses it in the background. Search it, sort it, play 
 | Copy sounds, to paste into a DAW | Ctrl/Cmd C |
 | Remove from the library (the file stays) | Delete |
 | Clear every filter | Esc |
+| Close the window on a Mac | Cmd W |
 
 Click a key, tempo or type to correct it.
 
