@@ -30,6 +30,7 @@ Needle has two tabs.
 |---|---|
 | Audition | Click a sound, or use the arrow keys |
 | Play or pause | Space |
+| Play from the start | Shift Space |
 | Search | Ctrl/Cmd F. Try `kick`, `Am 128`, `8A`, `120-126` |
 | Find sounds that fit | **Goes with this**: matching keys within 6% of the tempo |
 | Find sounds like this one | **Similar sounds** |

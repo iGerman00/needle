@@ -43,6 +43,7 @@
     digits.forEach((d, i) => { d.style.transform = `translateY(${-38 * (text[i] === " " ? 0 : +text[i] + 1)}px)`; });
   }
 
+  let idle = false, idleFrom = 0, idleBeat = -1, accent = 1;
   let at = 0, audio, gain, meter, samples, source = null, begun = 0, from = 0, asked = 0;
   const buffers = new Map();
 
@@ -78,6 +79,26 @@
     source.stop();
     source.disconnect();
     source = null;
+  }
+
+  // Until someone presses play the console runs on its own, without sound: time moves
+  // on, and the needle jumps to made-up levels on the beat.
+  const idleAt = () => (performance.now() - idleFrom) / 1000;
+  function rest() {
+    idle = false;
+    box.classList.remove("idle");
+  }
+  function idleLevel(t) {
+    const beat = t * tracks[at].bpm / 60, n = Math.floor(beat);
+    if (n !== idleBeat) {
+      idleBeat = n;
+      accent = (n % 4 === 0 ? 1 : 0.55) + Math.random() * 0.45;
+    }
+    return -9 + 9 * accent * Math.exp(-3.2 * (beat - n)) + Math.random() * 1.5;
+  }
+  function progress(seconds) {
+    const { length, peaks } = tracks[at], done = seconds / length * peaks.length;
+    [...$("wave").children].forEach((bar, i) => bar.classList.toggle("done", i < done));
   }
 
   function halt() {
@@ -129,14 +150,20 @@
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     let goal = -0.045;
-    if (source) {
+    if (idle) {
+      if (idleAt() >= tracks[at].length) {
+        idleFrom = performance.now();
+        show((at + 1) % tracks.length);
+      }
+      goal = 10 ** ((idleLevel(idleAt()) - 3) / 20);
+      progress(idleAt());
+    } else if (source) {
       meter.getFloatTimeDomainData(samples);
       let sum = 0;
       for (const s of samples) sum += s * s;
       const vu = 10 * Math.log10(sum / samples.length + 1e-9) + 10;
       goal = still.matches ? 0.6 : Math.min(10 ** ((vu - 3) / 20), 1.03);
-      const done = (audio.currentTime - begun) % tracks[at].length / tracks[at].length * tracks[at].peaks.length;
-      [...$("wave").children].forEach((bar, i) => bar.classList.toggle("done", i < done));
+      progress((audio.currentTime - begun) % tracks[at].length);
     }
     if (still.matches) { x = goal; v = 0; }
     for (let i = 0; i < 4; i++) {
@@ -144,22 +171,50 @@
       x += v * dt / 4;
     }
     hand(x);
-    if (source || Math.abs(goal - x) + Math.abs(v) > 0.002) requestAnimationFrame(tick);
+    if (source || idle || Math.abs(goal - x) + Math.abs(v) > 0.002) requestAnimationFrame(tick);
     else { hand(goal); running = false; }
   }
 
   rows.forEach((row, i) => row.addEventListener("click", () => {
     if (i === at && source) return halt();
-    if (i !== at) { halt(); show(i); from = 0; }
+    const jump = i !== at || idle;
+    touched();
+    if (jump) { halt(); show(i); from = 0; }
     play(from);
   }));
-  $("play").addEventListener("click", () => source ? halt() : play(from));
+  $("play").addEventListener("click", () => {
+    if (idle) from = idleAt() % tracks[at].length;
+    touched();
+    if (source) halt(); else play(from);
+  });
   $("wave").addEventListener("click", (e) => {
+    touched();
     const r = $("wave").getBoundingClientRect();
     from = Math.min(Math.max((e.clientX - r.left - 10) / (r.width - 20), 0), 0.999) * tracks[at].length;
     play(from);
   });
 
+  function touched() {
+    rest();
+    // Only changes someone asked for are worth reading out.
+    $("readout").setAttribute("aria-live", "polite");
+    seen.disconnect();
+  }
+  // It stops while scrolled out of view.
+  const seen = new IntersectionObserver(([box_]) => {
+    if (box_.isIntersecting === idle) return;
+    if (idle) {
+      from = idleAt();
+      rest();
+    } else {
+      idle = true;
+      idleFrom = performance.now() - from * 1000;
+      box.classList.add("idle");
+      wake();
+    }
+  });
+
   show(0);
   hand(x);
+  if (!still.matches) seen.observe(box);
 })();

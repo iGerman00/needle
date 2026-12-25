@@ -10,6 +10,26 @@ use eframe::egui::{
 use crate::motion::{FLYING, Motion, NEEDLE, QUICK};
 use crate::theme::*;
 
+/// Hover text that gives way to a smaller control on top. Left alone, the hover text
+/// of the larger one stays for as long as the pointer is anywhere inside it, and
+/// nothing else in the window may show its own meanwhile.
+pub trait Tip {
+    fn tip(self, text: impl Into<egui::WidgetText>) -> Self;
+}
+
+impl Tip for Response {
+    fn tip(self, text: impl Into<egui::WidgetText>) -> Self {
+        if self.hovered() || !self.enabled() {
+            return self.on_hover_text(text);
+        }
+        if self.is_tooltip_open() {
+            // The control on top gets its turn in the next frame, even if the pointer rests.
+            self.ctx.request_repaint();
+        }
+        self
+    }
+}
+
 fn ring(p: &Painter, r: &Response, rect: Rect, radius: u8) {
     if r.has_focus() {
         p.rect_stroke(rect.expand(2.0), CornerRadius::same(radius + 2), Stroke::new(1.5, LAMP), StrokeKind::Outside);
@@ -59,7 +79,7 @@ pub fn icon_button(ui: &mut Ui, m: &mut Motion, size: Vec2, name: &str, on: bool
     r.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, name));
     let down = if r.is_pointer_button_down_on() { 1.0 } else { 0.0 };
     draw(ui.painter(), r.rect.center() + vec2(0.0, down), if on { INK } else { LEGEND });
-    r.on_hover_text(name)
+    r.tip(name)
 }
 
 pub mod icons {
@@ -212,7 +232,7 @@ pub fn fader(ui: &mut Ui, m: &mut Motion, id: &str, size: Vec2, value: Option<f3
     p.hline(handle.x_range().shrink(1.0), y, Stroke::new(1.6, Color32::WHITE));
     p.text(pos2(rect.center().x, rect.bottom() - 9.0), Align2::CENTER_CENTER, name, legend(12.0), if r.hovered() { LEGEND } else { QUIET });
     if value.is_some() {
-        r.on_hover_text(format!("{name} {:.0}. {help}", v * 100.0));
+        r.tip(format!("{name} {:.0}. {help}", v * 100.0));
     }
 }
 
@@ -279,7 +299,7 @@ pub fn vu_meter(ui: &mut Ui, m: &mut Motion, surface: &Surface, size: Vec2, leve
     p.circle_filled(pivot, card.height() * 0.53, Color32::from_rgb(0x1E, 0x1F, 0x20));
     gradient(p, Rect::from_min_size(card.min, vec2(card.width(), card.height() * 0.42)), light(30), light(4));
     p.rect_stroke(card, 3, Stroke::new(1.0, dark(120)), StrokeKind::Inside);
-    r.on_hover_text("Average level of the preview. 0 VU is −14 dBFS.");
+    r.tip("Average level of the preview. 0 VU is −14 dBFS.");
 }
 
 /// Waveform bars. `played` 0..=1 is drawn lit. `grown` 0..=1 raises them from the

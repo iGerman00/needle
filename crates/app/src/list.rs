@@ -11,6 +11,7 @@ use crate::motion::{FLYING, QUICK, SMOOTH};
 use crate::theme::*;
 use crate::view::Column;
 use crate::widgets::{self, icons};
+use crate::widgets::Tip as _;
 
 const ROW: f32 = 34.0;
 const HEAD: f32 = 28.0;
@@ -215,7 +216,7 @@ impl App {
             Status::Failed(why) => {
                 let at = c.kind.unwrap_or(c.key);
                 p.text(pos2(at.left(), mid), Align2::LEFT_CENTER, "Can’t read this file", legend(12.5), FAINT);
-                r.clone().on_hover_text(why.to_string());
+                r.clone().tip(why.to_string());
             }
             Status::Ready(a) => {
                 let shown = self.motion.from(("ready", id), 0.0, 1.0, SMOOTH).clamp(0.0, 1.0);

@@ -27,6 +27,7 @@ use crate::stage::{self, Change, Ghost};
 use crate::theme::{self, *};
 use crate::view::{self, Column, Filter, Reading};
 use crate::widgets::{self, icons};
+use crate::widgets::Tip as _;
 
 const TOP: f32 = 58.0;
 const SIDE: f32 = 184.0;
@@ -411,6 +412,20 @@ impl App {
         }
     }
 
+    /// Play the selected sound from its beginning, whatever it is doing now.
+    pub fn restart(&mut self) {
+        let Some(id) = self.selected else { return };
+        if self.entry(id).is_some_and(|e| Some(&e.path) == self.player.path.as_ref()) {
+            self.player.seek(0.0);
+            if !self.player.playing() {
+                self.player.toggle();
+            }
+            self.silent_since = None;
+        } else {
+            self.play(id);
+        }
+    }
+
     /// Narrow the list to sounds that sit well with this one, or undo that.
     pub fn goes_with(&mut self, id: u32) {
         if self.mixing(id) {
@@ -711,14 +726,17 @@ impl App {
             }
         }
         if in_search && self.auditioning && self.selected.is_some() {
-            let space = ctx.input_mut(|i| {
-                let hit = i.consume_key(Modifiers::NONE, Key::Space);
-                if hit {
+            // Shift first, as the plain key also matches with Shift held.
+            let (restart, toggle) = ctx.input_mut(|i| {
+                let hit = (i.consume_key(Modifiers::SHIFT, Key::Space), i.consume_key(Modifiers::NONE, Key::Space));
+                if hit.0 || hit.1 {
                     i.events.retain(|e| !matches!(e, Event::Text(t) if t == " "));
                 }
                 hit
             });
-            if space {
+            if restart {
+                self.restart();
+            } else if toggle {
                 self.toggle_play();
             }
             let empty = self.filter.text.is_empty();
@@ -744,7 +762,9 @@ impl App {
         }
         if !typing {
             // Consumed so a focused button is not pressed as well.
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Space)) {
+                self.restart();
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
                 self.toggle_play();
             }
             if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace)) {
@@ -797,7 +817,7 @@ impl App {
         }
         if !self.filter.text.is_empty() {
             let x = Rect::from_center_size(pos2(field.right() - 16.0, field.center().y), vec2(24.0, 24.0));
-            let r = ui.interact(x, egui::Id::unique("clear search"), Sense::click()).on_hover_text("Clear search");
+            let r = ui.interact(x, egui::Id::unique("clear search"), Sense::click()).tip("Clear search");
             icons::cross(ui.painter(), x.center(), if r.hovered() { LEGEND } else { QUIET });
             if r.clicked() {
                 self.filter.text.clear();
@@ -825,7 +845,7 @@ impl App {
                 let size = if compact { self.settings.window } else { self.settings.small };
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
             }
-            if !small && widgets::lamp_button(ui, &mut self.motion, vec2(66.0, 32.0), "Export", false, LAMP).on_hover_text("Save the listed sounds as CSV or JSON").clicked() {
+            if !small && widgets::lamp_button(ui, &mut self.motion, vec2(66.0, 32.0), "Export", false, LAMP).tip("Save the listed sounds as CSV or JSON").clicked() {
                 self.choose_export(ui.ctx());
             }
         });
@@ -869,11 +889,11 @@ impl App {
 
         if self.filter.narrows() || self.like.is_some() {
             let r = if small {
-                widgets::icon_button(ui, &mut self.motion, vec2(30.0, height), "Show all", false, LAMP, icons::cross)
+                widgets::icon_button(ui, &mut self.motion, vec2(30.0, height), "Clear every filter (Esc)", false, LAMP, icons::cross)
             } else {
-                widgets::lamp_button(ui, &mut self.motion, vec2(74.0, height), "Show all", false, LAMP)
+                widgets::lamp_button(ui, &mut self.motion, vec2(74.0, height), "Show all", false, LAMP).tip("Clear every filter (Esc)")
             };
-            if r.on_hover_text("Clear every filter (Esc)").clicked() {
+            if r.clicked() {
                 self.clear_filters();
             }
         }
@@ -939,12 +959,12 @@ impl App {
         });
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.label(RichText::new(self.settings.effort.meaning()).color(QUIET).size(12.5)));
         ui.separator();
-        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.trust_labels, "Trust names and tags").on_hover_text("Takes “Lead 04 128 BPM F#m”, or a key and tempo written in the file, at its word. Needle still listens, and marks sounds that disagree.").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.trust_labels, "Trust names and tags").tip("Takes “Lead 04 128 BPM F#m”, or a key and tempo written in the file, at its word. Needle still listens, and marks sounds that disagree.").changed() {
             self.dirty = true;
         }
-        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.guess, "Guess unclear keys").on_hover_text("Shows the nearest key with a question mark where none is clear. Filters keep to clear keys.");
+        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.guess, "Guess unclear keys").tip("Shows the nearest key with a question mark where none is clear. Filters keep to clear keys.");
         deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.autoplay, "Play sounds when selected");
-        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.level_previews, "Turn loud previews down").on_hover_text("Plays everything at no more than −16 LUFS. Files are not changed.").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.level_previews, "Turn loud previews down").tip("Plays everything at no more than −16 LUFS. Files are not changed.").changed() {
             self.apply_volume();
         }
         if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.reduce_motion, "Reduce motion").changed() {
@@ -954,14 +974,14 @@ impl App {
             self.keep_on_top(ui.ctx());
         }
         self.quick_key_setting(ui);
-        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.tray, format!("Show in the {}", tray::PLACE)).on_hover_text("Click the icon to call up Needle, and again to put it away.").changed() {
+        if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.tray, format!("Show in the {}", tray::PLACE)).tip("Click the icon to call up Needle, and again to put it away.").changed() {
             self.tray = None;
             if self.settings.tray {
                 self.show_tray();
             }
         }
         if self.can_stay() {
-            deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.stay, "Keep running when closed").on_hover_text(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
+            deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.stay, "Keep running when closed").tip(format!("Closing the window only hides it. To quit, use the menu of the {} icon.", tray::PLACE));
         }
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -975,14 +995,14 @@ impl App {
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Show corrections", false, LAMP).on_hover_text("Open the folder holding corrections.json, to back it up or share it").clicked() {
+            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Show corrections", false, LAMP).tip("Open the folder holding corrections.json, to back it up or share it").clicked() {
                 let file = settings::fixes_file();
                 let dir = file.parent().unwrap_or(&file).to_path_buf();
                 if std::fs::create_dir_all(&dir).is_err() || opener::open(&dir).is_err() {
                     self.say(format!("Could not open {}", dir.display()));
                 }
             }
-            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Listen again", false, LAMP).on_hover_text("Analyse every listed sound from scratch. Corrections stay.").clicked() {
+            if widgets::lamp_button(ui, &mut self.motion, vec2(143.0, 28.0), "Listen again", false, LAMP).tip("Analyse every listed sound from scratch. Corrections stay.").clicked() {
                 let ids: Vec<usize> = self.rows.iter().map(|i| *i as usize).collect();
                 self.lib.redo(&ids);
                 self.asked.clear();
@@ -997,7 +1017,7 @@ impl App {
         match self.way {
             quick::Way::Ourselves => {
                 let mut on = self.watch.is_some();
-                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).on_hover_text("From any program, while Needle is running. Press it again to put Needle away.").changed() {
+                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).tip("From any program, while Needle is running. Press it again to put Needle away.").changed() {
                     self.settings.quick_key = on;
                     self.watch = None;
                     if on {
@@ -1007,7 +1027,7 @@ impl App {
             }
             quick::Way::Kde => {
                 let mut on = self.menu_key;
-                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).on_hover_text("From any program, even when Needle is closed. Adds Needle to your app menu. Change the key in System Settings, under Shortcuts.").changed() {
+                if deck::switch(ui, &mut self.motion, 292.0, &mut on, text).tip("From any program, even when Needle is closed. Adds Needle to your app menu. Change the key in System Settings, under Shortcuts.").changed() {
                     match write_menu(on) {
                         Ok(()) => {
                             self.menu_key = on;
@@ -1044,7 +1064,7 @@ impl App {
                 let on = self.filter.root == Some(id);
                 let count = if root.missing { "offline".into() } else { grouped(root.files) };
                 let (r, x) = self.side_row(ui, ("root", id), &name, &count, on, true, !root.missing);
-                let r = r.on_hover_text(if root.missing { format!("{} is not connected", root.path.display()) } else { root.path.display().to_string() });
+                let r = r.tip(if root.missing { format!("{} is not connected", root.path.display()) } else { root.path.display().to_string() });
                 r.context_menu(|ui| {
                     if ui.button("Scan again").clicked() {
                         self.lib.rescan(id);
@@ -1055,7 +1075,7 @@ impl App {
                         self.add_paths([root.path.clone()]);
                         ui.close();
                     }
-                    if ui.button("Remove from Needle").on_hover_text("The files stay where they are").clicked() {
+                    if ui.button("Remove from Needle").tip("The files stay where they are").clicked() {
                         remove = Some(id);
                         ui.close();
                     }
@@ -1078,7 +1098,7 @@ impl App {
                     for id in singles {
                         self.remove_folder(id);
                     }
-                } else if r.on_hover_text("Files added on their own").clicked() {
+                } else if r.tip("Files added on their own").clicked() {
                     self.filter.single = !on;
                     self.filter.root = None;
                     self.refilter();
@@ -1198,7 +1218,7 @@ impl App {
                 let cut = g.elided;
                 ui.painter().galley(pos2(rect.left(), rest.center().y - g.size().y / 2.0), g, ink);
                 if cut {
-                    ui.interact(rest, egui::Id::unique("foot words"), Sense::hover()).on_hover_text(text);
+                    ui.interact(rest, egui::Id::unique("foot words"), Sense::hover()).tip(text);
                 }
             };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
@@ -1219,7 +1239,7 @@ impl App {
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
                 let c = if r.hovered() { LEGEND } else { QUIET };
                 draw(&ui.painter().with_clip_rect(hit), hit.center(), c);
-                if r.on_hover_text(name).clicked() {
+                if r.tip(name).clicked() {
                     self.paused = !self.paused;
                     self.lib.set_paused(self.paused);
                 }

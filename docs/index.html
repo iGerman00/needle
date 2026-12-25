@@ -3,20 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Needle: key, tempo and type for every sound you own</title>
-<meta name="description" content="A free desktop app that finds the key, tempo, type and loudness of your samples, loops and songs. Works offline on Windows, macOS and Linux.">
+<title>Needle: free key and BPM finder for samples, loops and songs</title>
+<meta name="description" content="Find the key and BPM of samples, loops and songs, and sort whole sound libraries by them. Free, open source and offline, for Windows, macOS and Linux.">
 <link rel="canonical" href="https://needle.igerman.cc/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Needle">
-<meta property="og:description" content="Key, tempo and type for every sound you own. Free, for Windows, macOS and Linux.">
+<meta property="og:site_name" content="Needle">
+<meta property="og:title" content="Needle: free key and BPM finder for samples, loops and songs">
+<meta property="og:description" content="Key, BPM and type for every sound you own. Free, open source and offline, for Windows, macOS and Linux.">
 <meta property="og:url" content="https://needle.igerman.cc/">
 <meta property="og:image" content="https://needle.igerman.cc/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Needle window, listing sounds with their key, tempo, length and loudness.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#484c4d">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="touch-icon.png">
 <link rel="preload" href="fonts/fira-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"Needle","url":"https://needle.igerman.cc/","description":"Finds the key, BPM, type and loudness of samples, loops and songs, and sorts whole sound libraries by them.","applicationCategory":"MultimediaApplication","operatingSystem":"Windows 10, macOS 11, Linux","softwareVersion":"1.0.0","isAccessibleForFree":true,"license":"https://opensource.org/license/mit","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://needle.igerman.cc/share.jpg","screenshot":"https://needle.igerman.cc/window.webp","author":{"@type":"Person","name":"iGerman","url":"https://igerman.cc"},"featureList":["Key detection","BPM detection","Sound type classification","Loudness in LUFS","Camelot and Open Key notation","Harmonic matching"]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I find the key and BPM of a sample?","acceptedAnswer":{"@type":"Answer","text":"Open Needle, choose Check and drop the file on it. The key, BPM and type show up right away, and nothing is added to your library."}},{"@type":"Question","name":"Can it scan a whole sample library?","acceptedAnswer":{"@type":"Answer","text":"Yes. Add the folder and keep working while Needle goes through it in the background. Each sound is only analysed once."}},{"@type":"Question","name":"Are my sounds uploaded anywhere?","acceptedAnswer":{"@type":"Answer","text":"No. Needle does everything on your computer, works without internet, and only ever opens your sounds for reading."}},{"@type":"Question","name":"Does it show Camelot keys?","acceptedAnswer":{"@type":"Answer","text":"Yes. Keys can be shown as sharps, flats, Camelot or Open Key, and Goes with this lists sounds that mix well by key and tempo."}},{"@type":"Question","name":"Which files does it read?","acceptedAnswer":{"@type":"Answer","text":"WAV, AIFF, FLAC, MP3, Ogg, AAC and M4A."}},{"@type":"Question","name":"Does it work with my DAW?","acceptedAnswer":{"@type":"Answer","text":"Yes, with any DAW you can drag a file into. Needle is a program of its own, not a plug-in."}}]}]}</script>
 </head>
 <body>
 <header class="top">
@@ -27,13 +32,13 @@
 <main id="main">
 <section class="hero">
   <div class="pitch">
-    <h1>Key, tempo and type for every sound you own</h1>
+    <h1>Key, BPM and type for every sound you own</h1>
     <p class="lead">Point Needle at a folder of samples, loops or songs. It listens to all of them, and then you can search, sort and play them by what they sound like.</p>
     <p class="actions">
       <a class="button lit" id="get" href="#download">Download Needle</a>
       <a class="button" href="https://github.com/iGerman00/needle">View the source</a>
     </p>
-    <p class="note">Free and open source. No account, and nothing leaves your computer.</p>
+    <p class="note">Free and open source. No account, and your sounds never leave your computer.</p>
   </div>
 
   <div class="console" role="group" aria-label="Try Needle with six loops">
@@ -60,7 +65,7 @@
       <div class="well wave" id="wave" aria-hidden="true"></div>
     </div>
 
-    <div class="readout" aria-live="polite">
+    <div class="readout" id="readout">
       <svg class="dial" viewBox="0 0 100 100" aria-hidden="true">
         <g class="ticks"><path d="M50 5V10" transform="rotate(0 50 50)"/><path d="M50 5V10" transform="rotate(30 50 50)"/><path d="M50 5V10" transform="rotate(60 50 50)"/><path d="M50 5V10" transform="rotate(90 50 50)"/><path d="M50 5V10" transform="rotate(120 50 50)"/><path d="M50 5V10" transform="rotate(150 50 50)"/><path d="M50 5V10" transform="rotate(180 50 50)"/><path d="M50 5V10" transform="rotate(210 50 50)"/><path d="M50 5V10" transform="rotate(240 50 50)"/><path d="M50 5V10" transform="rotate(270 50 50)"/><path d="M50 5V10" transform="rotate(300 50 50)"/><path d="M50 5V10" transform="rotate(330 50 50)"/></g>
         <circle cx="50" cy="50" r="31" fill="#1b1d1e"/>
@@ -71,6 +76,7 @@
       <p class="keyname"><b id="key">D#m</b><span id="cam">2A</span></p>
       <p class="tempo"><span class="counter" id="counter" aria-hidden="true"></span><span class="sr" id="bpm">84 BPM</span><span id="kind">Keys loop</span></p>
     </div>
+    <p class="note">Running silently. Press play to hear it.</p>
   </div>
 </section>
 
@@ -84,7 +90,7 @@
 <section class="split">
   <h2>What it finds</h2>
   <dl>
-    <div><dt>Tempo</dt><dd>To a fraction of a BPM, with half and double time one click away.</dd></div>
+    <div><dt>BPM</dt><dd>Precise to a fraction, with half and double time one click away.</dd></div>
     <div><dt>Key</dt><dd>In sharps, flats, Camelot or Open Key. One-shots and 808s get their root note.</dd></div>
     <div><dt>Type</dt><dd>Kick, snare, hat, bass, pad, vocal, full mix and ten more, as one-shots, loops or songs.</dd></div>
     <div><dt>Level</dt><dd>Loudness in LUFS, true peak, stereo width and tuning.</dd></div>
@@ -127,10 +133,24 @@
     <div data-os="linux"><h3>Linux</h3><p>64-bit, X11 or Wayland. Unpack it and run needle.</p><a class="button" href="https://github.com/iGerman00/needle/releases/latest/download/Needle-linux-x64.tar.gz">Download for Linux</a><p class="note">Needs ALSA, which nearly every desktop already has.</p></div>
   </div>
 </section>
+
+<section class="split">
+  <h2>Questions</h2>
+  <dl>
+    <div><dt>How do I find the key and BPM of a sample?</dt><dd>Open Needle, choose Check and drop the file on it. The key, BPM and type show up right away, and nothing is added to your library.</dd></div>
+    <div><dt>Can it scan a whole sample library?</dt><dd>Yes. Add the folder and keep working while Needle goes through it in the background. Each sound is only analysed once.</dd></div>
+    <div><dt>Are my sounds uploaded anywhere?</dt><dd>No. Needle does everything on your computer, works without internet, and only ever opens your sounds for reading.</dd></div>
+    <div><dt>Does it show Camelot keys?</dt><dd>Yes. Keys can be shown as sharps, flats, Camelot or Open Key, and Goes with this lists sounds that mix well by key and tempo.</dd></div>
+    <div><dt>Which files does it read?</dt><dd>WAV, AIFF, FLAC, MP3, Ogg, AAC and M4A.</dd></div>
+    <div><dt>Does it work with my DAW?</dt><dd>Yes, with any DAW you can drag a file into. Needle is a program of its own, not a plug-in.</dd></div>
+  </dl>
+</section>
 </main>
 
-<footer><p>Needle is free under the MIT licence. Made by <a href="https://igerman.cc">iGerman</a>.</p></footer>
+<footer><p>Needle is free under the MIT licence. Made by <a href="https://igerman.cc">iGerman</a>. This page counts visits, without cookies.</p></footer>
 <script>window.tracks=[{"file":"late-train-keys","name":"Late Train Keys","kind":"Keys loop","key":"D#m","cam":"2A","bpm":84,"length":11.429,"peaks":[79,93,82,67,59,59,52,53,47,44,28,82,91,82,76,68,76,59,84,92,76,60,60,43,48,51,49,41,27,83,92,91,62,57,62,54,98,96,88,87,64,64,61,55,47,42,29,80,96,82,83,67,73,60,100,94,91,70,61,49,47,47,45,36,25,98,92,85,74,66,62,55]},{"file":"neon-ladder","name":"Neon Ladder","kind":"Synth loop","key":"C#m","cam":"12A","bpm":138,"length":6.957,"peaks":[86,89,90,96,87,92,83,87,90,86,89,91,96,90,90,83,88,91,90,79,89,85,92,83,90,91,94,90,85,90,88,91,85,91,92,94,88,92,89,100,90,100,87,89,82,99,87,89,98,91,100,86,88,82,96,93,86,92,99,91,92,90,98,89,92,86,92,97,93,92,90,98]},{"file":"porch-strings","name":"Porch Strings","kind":"Orchestral loop","key":"D","cam":"10B","bpm":96,"length":10.0,"peaks":[100,83,92,84,88,80,86,74,47,72,45,86,57,80,67,84,75,51,83,68,81,61,78,72,73,69,60,84,50,83,64,84,78,75,72,58,84,68,81,71,81,68,94,82,47,82,57,74,51,78,79,86,86,59,92,65,92,78,95,88,97,75,55,76,54,70,54,81,63,85,94,78]},{"file":"rolling-break","name":"Rolling Break","kind":"Drums","key":"","cam":"","bpm":172,"length":5.581,"peaks":[88,50,52,34,88,64,46,38,32,34,35,96,71,91,63,55,39,62,94,50,67,34,79,60,53,40,31,29,31,100,70,98,64,49,36,73,91,50,56,41,85,55,49,42,34,29,34,92,76,98,64,46,42,75,91,50,64,34,81,57,60,40,32,30,30,99,71,91,64,52,39,20]},{"file":"rubber-bass","name":"Rubber Bass","kind":"Bass loop","key":"Em","cam":"9A","bpm":110,"length":8.727,"peaks":[72,64,58,74,72,63,75,69,63,91,65,58,74,72,95,86,64,55,73,64,56,74,72,62,75,69,63,91,65,58,74,72,95,86,64,55,72,68,61,75,71,63,74,73,65,100,71,63,75,71,98,92,68,59,74,63,58,75,72,63,73,72,63,76,67,60,76,72,100,98,64,56]},{"file":"warehouse-groove","name":"Warehouse Groove","kind":"Drums","key":"","cam":"","bpm":124,"length":7.742,"peaks":[71,43,60,46,96,63,66,63,45,66,34,57,45,96,68,57,53,38,70,48,58,44,98,66,67,62,45,69,34,57,46,98,66,55,54,40,69,48,57,44,100,54,64,60,43,67,36,53,46,99,61,61,55,35,68,43,56,61,99,77,72,70,44,66,31,55,62,99,83,56,54,35]}]</script>
 <script src="needle.js"></script>
+<script data-goatcounter="https://statistics.igerman.cc/count"
+        async src="//statistics.igerman.cc/count.js"></script>
 </body>
 </html>

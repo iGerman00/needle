@@ -13,6 +13,7 @@ use crate::stage::Change;
 use crate::theme::LAMP;
 use crate::view::{Column, Filter};
 use crate::widgets;
+use crate::widgets::Tip as _;
 
 /// Workers for Check. Few, since it only ever holds a handful of files.
 const HANDS: usize = 4;
@@ -108,10 +109,10 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             let size = vec2((width - 4.0) / 2.0, 30.0);
             let on = self.settings.checking;
-            if widgets::lamp_button(ui, &mut self.motion, size, "Library", !on, LAMP).on_hover_text("Your folders and files, kept (Ctrl+1)").clicked() {
+            if widgets::lamp_button(ui, &mut self.motion, size, "Library", !on, LAMP).tip("Your folders and files, kept (Ctrl+1)").clicked() {
                 self.next = Some(Change::Turn(false));
             }
-            if widgets::lamp_button(ui, &mut self.motion, size, "Check", on, LAMP).on_hover_text("Look at files without adding them (Ctrl+2)").clicked() {
+            if widgets::lamp_button(ui, &mut self.motion, size, "Check", on, LAMP).tip("Look at files without adding them (Ctrl+2)").clicked() {
                 self.next = Some(Change::Turn(true));
             }
         });
@@ -132,7 +133,7 @@ impl App {
             let ids: Vec<u32> = if some { self.picked.iter().copied().collect() } else { (0..self.lib.entries.len() as u32).collect() };
             self.keep(&ids);
         }
-        if widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "Clear", false, LAMP).on_hover_text("Forget these. The files stay where they are.").clicked() {
+        if widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "Clear", false, LAMP).tip("Forget these. The files stay where they are.").clicked() {
             self.next = Some(Change::Clear);
         }
     }
@@ -149,7 +150,7 @@ impl App {
         if self.lib.entries.is_empty() {
             return;
         }
-        if widgets::lamp_button(ui, &mut self.motion, vec2(52.0, height), "Clear", false, LAMP).on_hover_text("Forget these. The files stay where they are.").clicked() {
+        if widgets::lamp_button(ui, &mut self.motion, vec2(52.0, height), "Clear", false, LAMP).tip("Forget these. The files stay where they are.").clicked() {
             self.next = Some(Change::Clear);
         }
         if busy {
@@ -157,7 +158,7 @@ impl App {
         }
         let some = self.picked.len() > 1;
         let label = if some { format!("Add {}", grouped(self.picked.len())) } else { "Add all".into() };
-        if widgets::lamp_button(ui, &mut self.motion, vec2(66.0, height), &label, false, LAMP).on_hover_text("Add to your library").clicked() {
+        if widgets::lamp_button(ui, &mut self.motion, vec2(66.0, height), &label, false, LAMP).tip("Add to your library").clicked() {
             let ids: Vec<u32> = if some { self.picked.iter().copied().collect() } else { (0..self.lib.entries.len() as u32).collect() };
             self.keep(&ids);
         }

@@ -10,6 +10,7 @@ use crate::deck;
 use crate::motion::FLYING;
 use crate::theme::*;
 use crate::widgets::{self, icons};
+use crate::widgets::Tip as _;
 
 impl App {
     pub fn strip(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
@@ -58,7 +59,7 @@ impl App {
                 if let Some(id) = id.filter(|_| hit.drag_started()) {
                     self.drag_out(id, frame);
                 }
-                hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(path.display().to_string());
+                hit.on_hover_cursor(egui::CursorIcon::Grab).tip(path.display().to_string());
             }
             None => {
                 let g = ui.painter().layout("Select a sound to hear it".into(), body(14.5), QUIET, r.width());
@@ -184,7 +185,7 @@ impl App {
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, format!("Correct the {name}")));
         let lit = self.motion.to(("reading", name), (on && (r.hovered() || r.has_focus())) as u8 as f32, crate::motion::QUICK).clamp(0.0, 1.0);
         ui.painter().rect_filled(rect, 5, light((lit * 16.0) as u8));
-        if on { r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Not right? Click to set the {name}.")) } else { r }
+        if on { r.on_hover_cursor(egui::CursorIcon::PointingHand).tip(format!("Not right? Click to set the {name}.")) } else { r }
     }
 
     /// The nearest key, where none is clear and a guess is wanted.
@@ -227,7 +228,7 @@ impl App {
         p.rect_filled(grip.translate(vec2(0.0, 1.5)), 3, dark(110));
         p.rect_filled(grip, 3, shade(CAP, if r.hovered() { 0.35 } else { 0.22 }));
         p.vline(x, grip.y_range().shrink(3.0), Stroke::new(1.4, LEGEND));
-        r.on_hover_text(format!("Volume {:.0}%", self.settings.volume * 100.0));
+        r.tip(format!("Volume {:.0}%", self.settings.volume * 100.0));
     }
 
     /// Back to no key. Where every unclear key is guessed, the sound is marked instead.
@@ -317,7 +318,7 @@ impl App {
             if offered {
                 let at = Rect::from_center_size(pos2(spot.center().x, spot.top() + 15.0), vec2(56.0, 23.0));
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
-                if widgets::lamp_button(&mut ui, &mut self.motion, at.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked() {
+                if widgets::lamp_button(&mut ui, &mut self.motion, at.size(), "Guess", false, LAMP).tip("Name the nearest key anyway. It may well be wrong.").clicked() {
                     self.make_guess();
                 }
             } else {
@@ -326,7 +327,7 @@ impl App {
             if guessed {
                 let at = Rect::from_center_size(base + vec2(28.0, -0.5), vec2(20.0, 17.0));
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
-                if widgets::icon_button(&mut ui, &mut self.motion, at.size(), "Drop the guess", false, LAMP, icons::cross).on_hover_text("Drop the guess and leave it without a key").clicked() {
+                if widgets::icon_button(&mut ui, &mut self.motion, at.size(), "Drop the guess and leave it without a key", false, LAMP, icons::cross).clicked() {
                     self.drop_guess();
                 }
             }
@@ -340,8 +341,8 @@ impl App {
     fn match_buttons(&mut self, ui: &mut Ui, size: egui::Vec2, id: Option<u32>) {
         let mixing = id.is_some_and(|id| self.mixing(id));
         ui.add_enabled_ui(id.is_some(), |ui| {
-            let mix = widgets::lamp_button(ui, &mut self.motion, size, "Goes with this", mixing, LAMP).on_hover_text("List sounds in keys that mix, within 6% of this tempo").clicked();
-            let like = widgets::lamp_button(ui, &mut self.motion, size, "Similar sounds", id.is_some() && self.like == id, LAMP).on_hover_text("Sort everything by how close it sounds").clicked();
+            let mix = widgets::lamp_button(ui, &mut self.motion, size, "Goes with this", mixing, LAMP).tip("List sounds in keys that mix, within 6% of this tempo").clicked();
+            let like = widgets::lamp_button(ui, &mut self.motion, size, "Similar sounds", id.is_some() && self.like == id, LAMP).tip("Sort everything by how close it sounds").clicked();
             if let Some(id) = id {
                 if mix {
                     self.goes_with(id);
@@ -421,7 +422,7 @@ impl App {
             if guess.is_some() {
                 let spot = Rect::from_center_size(pos2(written.right() + 18.0, area.top() + 72.0), vec2(22.0, 20.0));
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(spot));
-                if widgets::icon_button(&mut ui, &mut self.motion, spot.size(), "Drop the guess", false, LAMP, icons::cross).on_hover_text("Drop the guess and leave it without a key").clicked() {
+                if widgets::icon_button(&mut ui, &mut self.motion, spot.size(), "Drop the guess and leave it without a key", false, LAMP, icons::cross).clicked() {
                     self.drop_guess();
                 }
             }
@@ -430,7 +431,7 @@ impl App {
         if offer.is_some() && guess.is_none() {
             let spot = Rect::from_min_size(pos2(x, area.top() + 65.0), vec2(62.0, 22.0));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(spot));
-            if widgets::lamp_button(&mut ui, &mut self.motion, spot.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked() {
+            if widgets::lamp_button(&mut ui, &mut self.motion, spot.size(), "Guess", false, LAMP).tip("Name the nearest key anyway. It may well be wrong.").clicked() {
                 self.make_guess();
             }
         }
@@ -459,7 +460,7 @@ impl App {
         for (name, by, help) in [("×2", 2.0, "Read it as double time"), ("½", 0.5, "Read it as half time")] {
             let to = bpm * by;
             ui.add_enabled_ui((30.0..=300.0).contains(&to), |ui| {
-                if widgets::lamp_button(ui, &mut self.motion, vec2(32.0, 21.0), name, false, LAMP).on_hover_text(help).clicked() {
+                if widgets::lamp_button(ui, &mut self.motion, vec2(32.0, 21.0), name, false, LAMP).tip(help).clicked() {
                     self.correct(id, |a| {
                         let to = a.bpm(trust).map(|b| b.0 * by);
                         // Back at the detected value there is nothing left to correct.

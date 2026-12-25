@@ -9,6 +9,7 @@ use needle_core::Tags;
 use crate::app::App;
 use crate::motion::SMOOTH;
 use crate::theme::*;
+use crate::widgets::Tip as _;
 
 /// The cover of the selected sound. Fetched beside the window, one at a time.
 #[derive(Default)]
@@ -123,7 +124,7 @@ impl App {
         p.hline(card.left()..=right, rule, Stroke::new(1.0, RED.gamma_multiply(0.7)));
         let title = tags.title.as_deref().unwrap_or("Written in the file");
         if write(title, left, rule - 11.5, 14.5, INK) {
-            ui.interact(Rect::from_min_max(card.min, pos2(right, rule)), egui::Id::unique("card title"), Sense::hover()).on_hover_text(title);
+            ui.interact(Rect::from_min_max(card.min, pos2(right, rule)), egui::Id::unique("card title"), Sense::hover()).tip(title);
         }
         let mut find = None;
         for (i, (name, value, finds)) in lines.iter().enumerate() {
@@ -136,11 +137,11 @@ impl App {
             let cut = write(value, left + 52.0, y + 1.0, 13.0, ink);
             if *finds {
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Find {value}")));
-                if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Find “{value}”")).clicked() {
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).tip(format!("Find “{value}”")).clicked() {
                     find = Some((*value).clone());
                 }
             } else if cut {
-                r.on_hover_text(*value);
+                r.tip(*value);
             }
         }
         if art > 0.0 {

@@ -10,6 +10,7 @@ use crate::app::{App, show_bpm};
 use crate::settings::WIDE;
 use crate::theme::*;
 use crate::widgets;
+use crate::widgets::Tip as _;
 
 /// Tempo from tapping along.
 #[derive(Default)]
@@ -176,7 +177,7 @@ impl App {
             if across { ui.horizontal(both).inner } else { both(ui) }
         }
         let keyless = a.fix.keyless && a.fix.key.is_none() && a.fix.note.is_none();
-        if widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "No key", keyless, LAMP).on_hover_text("Leave it without a key, and do not guess one").clicked() {
+        if widgets::lamp_button(ui, &mut self.motion, vec2(width, 28.0), "No key", keyless, LAMP).tip("Leave it without a key, and do not guess one").clicked() {
             self.correct(id, |a| Fix { key: None, note: None, keyless: !keyless, ..a.fix });
         }
         self.undo(ui, id, width, a.fix.key.is_some() || a.fix.note.is_some() || a.fix.keyless, |f| (f.key, f.note, f.keyless) = (None, None, false));
