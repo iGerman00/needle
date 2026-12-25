@@ -61,6 +61,28 @@ pub mod menu {
         entry().and_then(|e| std::fs::read_to_string(e).ok()).is_some_and(|t| t.lines().any(|l| l == SHORTCUT))
     }
 
+    /// Linux marks the path of a running program whose file was replaced, as an update does.
+    fn unmarked(path: PathBuf) -> PathBuf {
+        match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+            Some(p) if !path.exists() => p.into(),
+            _ => path,
+        }
+    }
+
+    /// The program an entry starts, unless its name needed escaping.
+    fn program(entry: &str) -> Option<&Path> {
+        let path = entry.lines().find_map(|l| l.strip_prefix("Exec=\""))?.split('"').next()?;
+        (!path.contains(['\\', '%'])).then(|| Path::new(path))
+    }
+
+    /// Point the entry here if the program it starts is gone: moved, or badly noted.
+    pub fn repair() {
+        let text = entry().and_then(|e| std::fs::read_to_string(e).ok()).unwrap_or_default();
+        if program(&text).is_some_and(|p| !p.exists()) {
+            let _ = write(text.lines().any(|l| l == SHORTCUT));
+        }
+    }
+
     /// Quote for an `Exec` line.
     fn quoted(p: &Path) -> String {
         let mut out = String::from("\"");
@@ -82,7 +104,7 @@ pub mod menu {
             std::fs::create_dir_all(d)?;
         }
         std::fs::write(&icon, include_bytes!("../../assets/icon.png"))?;
-        let mut text = include_str!("../../../../packaging/needle.desktop").replace("Exec=needle ", &format!("Exec={} ", quoted(&std::env::current_exe()?)));
+        let mut text = include_str!("../../../../packaging/needle.desktop").replace("Exec=needle ", &format!("Exec={} ", quoted(&unmarked(std::env::current_exe()?))));
         if shortcut {
             text = format!("{}\n{SHORTCUT}\n", text.trim_end());
         }
@@ -92,5 +114,23 @@ pub mod menu {
             std::thread::spawn(|| std::process::Command::new("kbuildsycoca6").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status());
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_replaced_program_keeps_its_name() {
+            assert_eq!(unmarked("/nowhere/needle (deleted)".into()), Path::new("/nowhere/needle"));
+            assert_eq!(unmarked("/nowhere/needle".into()), Path::new("/nowhere/needle"));
+        }
+
+        #[test]
+        fn reads_the_program_back() {
+            assert_eq!(program("Name=Needle\nExec=\"/a b/needle\" %F\n"), Some(Path::new("/a b/needle")));
+            assert_eq!(program("Exec=\"/a%%b/needle\" %F"), None);
+            assert_eq!(program(""), None);
+        }
     }
 }

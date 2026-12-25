@@ -174,6 +174,8 @@ impl App {
                 }
             });
         }
+        #[cfg(target_os = "linux")]
+        quick::menu::repair();
         let way = quick::way(desktop.is_wayland());
         let message = lib.cache_error.clone().map(|e| (format!("Results will not be remembered: {e}"), Instant::now()));
         let checking = settings.checking;
