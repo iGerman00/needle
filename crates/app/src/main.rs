@@ -48,5 +48,8 @@ fn main() -> eframe::Result {
         persist_window: false,
         ..Default::default()
     };
-    eframe::run_native("Needle", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, settings, call.paths, listener)))))
+    let ran = eframe::run_native("Needle", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, settings, call.paths, listener)))));
+    #[cfg(target_os = "linux")]
+    desktop::quick::menu::settle();
+    ran
 }

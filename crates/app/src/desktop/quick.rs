@@ -50,6 +50,8 @@ pub mod menu {
 
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::Duration;
 
     const SHORTCUT: &str = "X-KDE-Shortcuts=Ctrl+Alt+N";
 
@@ -108,12 +110,49 @@ pub mod menu {
         if shortcut {
             text = format!("{}\n{SHORTCUT}\n", text.trim_end());
         }
-        std::fs::write(entry, text)?;
+        let old = std::fs::read_to_string(&entry).ok();
+        std::fs::write(&entry, &text)?;
         if super::on_kde() {
-            // KDE notices new entries by itself, sooner or later. This makes it now.
-            std::thread::spawn(|| std::process::Command::new("kbuildsycoca6").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status());
+            let stale = old.is_some_and(|o| o != text);
+            std::thread::spawn(move || tell_kde(&entry, stale));
         }
         Ok(())
+    }
+
+    static TELLING: Mutex<()> = Mutex::new(());
+
+    /// KDE notices new entries by itself, sooner or later. This makes it now. It never reads
+    /// the program or shortcut of an entry it knows again, so a changed one has to go and return.
+    fn tell_kde(entry: &Path, stale: bool) {
+        let _one = TELLING.lock();
+        let sync = || std::process::Command::new("kbuildsycoca6").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        if stale && let Ok(text) = std::fs::read(entry) {
+            let _ = std::fs::remove_file(entry);
+            let _ = sync();
+            for _ in 0..30 {
+                if !known_to_kde() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // Unless it was written anew meanwhile.
+            if !entry.exists() {
+                let _ = std::fs::write(entry, text);
+            }
+        }
+        let _ = sync();
+    }
+
+    fn known_to_kde() -> bool {
+        let names = |bus: zbus::blocking::Connection| {
+            bus.call_method(Some("org.kde.kglobalaccel"), "/component/needle_desktop", Some("org.kde.kglobalaccel.Component"), "shortcutNames", &())
+        };
+        crate::desktop::bus().and_then(names).is_ok()
+    }
+
+    /// Wait for an entry on its way back, so that quitting doesn't lose it.
+    pub fn settle() {
+        drop(TELLING.lock());
     }
 
     #[cfg(test)]
