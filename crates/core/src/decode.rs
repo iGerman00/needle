@@ -37,8 +37,8 @@ pub fn is_supported(path: &Path) -> bool {
 /// - recorders that crash leave zeros where the RIFF and data sizes belong,
 /// - some exporters pad the PCM format chunk to 20 bytes,
 /// - some packs hold Ogg or MP3 data inside a WAV.
-struct Repaired {
-    file: File,
+struct Repaired<R> {
+    file: R,
     /// Bytes of the file hidden from the reader.
     skip: u64,
     len: u64,
@@ -46,8 +46,8 @@ struct Repaired {
     fixes: Vec<(u64, [u8; 4])>,
 }
 
-impl Repaired {
-    fn new(mut file: File, len: u64) -> std::io::Result<Self> {
+impl<R: Read + Seek> Repaired<R> {
+    fn new(mut file: R, len: u64) -> std::io::Result<Self> {
         let mut fixes = Vec::new();
         let mut skip = 0;
         let mut head = [0u8; 36];
@@ -95,7 +95,7 @@ impl Repaired {
     }
 }
 
-impl Read for Repaired {
+impl<R: Read> Read for Repaired<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.file.read(buf)?;
         for (place, bytes) in &self.fixes {
@@ -110,7 +110,7 @@ impl Read for Repaired {
     }
 }
 
-impl Seek for Repaired {
+impl<R: Seek> Seek for Repaired<R> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
         let to = match to {
             SeekFrom::Start(n) => SeekFrom::Start(n.saturating_add(self.skip)),
@@ -121,7 +121,7 @@ impl Seek for Repaired {
     }
 }
 
-impl MediaSource for Repaired {
+impl<R: Read + Seek + Send + Sync> MediaSource for Repaired<R> {
     fn is_seekable(&self) -> bool {
         true
     }
@@ -159,12 +159,21 @@ fn read_tags(rev: &MetadataRevision, out: &mut Tags) {
 
 /// Decode `path`, handing interleaved blocks to `sink(samples, channels, rate)`.
 /// Stops after `max_seconds` or when `sink` returns false.
-pub fn decode<F>(path: &Path, max_seconds: f64, mut sink: F) -> Result<StreamInfo, Error>
+pub fn decode<F>(path: &Path, max_seconds: f64, sink: F) -> Result<StreamInfo, Error>
 where
     F: FnMut(&[f32], usize, u32) -> bool,
 {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
+    decode_from(File::open(path)?, path, max_seconds, sink)
+}
+
+/// The same for a file that is already open or in memory. `path` is only its name.
+pub fn decode_from<R, F>(mut file: R, path: &Path, max_seconds: f64, mut sink: F) -> Result<StreamInfo, Error>
+where
+    R: Read + Seek + Send + Sync + 'static,
+    F: FnMut(&[f32], usize, u32) -> bool,
+{
+    let len = file.seek(SeekFrom::End(0))?;
+    file.seek(SeekFrom::Start(0))?;
     if len == 0 {
         return Err(Error::Empty);
     }

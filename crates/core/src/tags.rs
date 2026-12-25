@@ -2,7 +2,7 @@
 //! comments, MP4 atoms, APE, RIFF INFO, and the tempo in the ACID loop chunk.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -99,9 +99,12 @@ fn code(text: &str) -> Option<Key> {
     }
 }
 
-fn open(path: &Path, pictures: bool) -> Option<TaggedFile> {
-    let options = ParseOptions::new().read_properties(false).read_cover_art(pictures);
-    Probe::open(path).ok()?.options(options).guess_file_type().ok()?.read().ok()
+fn options() -> ParseOptions {
+    ParseOptions::new().read_properties(false).read_cover_art(true)
+}
+
+fn open(path: &Path) -> Option<TaggedFile> {
+    Probe::open(path).ok()?.options(options()).guess_file_type().ok()?.read().ok()
 }
 
 fn from_tag(tag: &Tag) -> Tags {
@@ -128,12 +131,22 @@ fn from_tag(tag: &Tag) -> Tags {
 /// Everything written in the file. A strange tag never costs the analysis: whatever
 /// cannot be read is left out.
 pub fn read(path: &Path) -> Tags {
+    gather(|| open(path), || File::open(path).ok())
+}
+
+/// The same for a file in memory.
+pub fn read_from(bytes: &[u8]) -> Tags {
+    let open = || Probe::new(Cursor::new(bytes)).options(options()).guess_file_type().ok()?.read().ok();
+    gather(open, || Some(Cursor::new(bytes)))
+}
+
+fn gather<R: Read + Seek>(tagged: impl Fn() -> Option<TaggedFile>, plain: impl Fn() -> Option<R>) -> Tags {
     catch_unwind(AssertUnwindSafe(|| {
         let mut out = Tags::default();
-        if let Some(file) = open(path, true) {
+        if let Some(file) = tagged() {
             file.primary_tag().into_iter().chain(file.tags()).for_each(|t| out.fill(from_tag(t)));
         }
-        out.bpm = out.bpm.or_else(|| loop_tempo(path));
+        out.bpm = out.bpm.or_else(|| loop_tempo(plain()?));
         out
     }))
     .unwrap_or_default()
@@ -142,7 +155,7 @@ pub fn read(path: &Path) -> Tags {
 /// The front cover, or failing that the first picture, as stored.
 pub fn cover(path: &Path) -> Option<Vec<u8>> {
     catch_unwind(AssertUnwindSafe(|| {
-        let file = open(path, true)?;
+        let file = open(path)?;
         let mut pictures = file.tags().iter().flat_map(|t| t.pictures());
         let front = file.tags().iter().find_map(|t| t.get_picture_type(PictureType::CoverFront));
         front.or_else(|| pictures.next()).map(|p| p.data().to_vec())
@@ -154,8 +167,7 @@ pub fn cover(path: &Path) -> Option<Vec<u8>> {
 /// Tempo from the ACID chunk of a WAV. Programs fill it with their project tempo
 /// whatever the sound is, so it counts only where whole bars fit the length.
 /// The root note beside it is nearly always an untouched default and is not used.
-fn loop_tempo(path: &Path) -> Option<f32> {
-    let mut f = File::open(path).ok()?;
+fn loop_tempo(mut f: impl Read + Seek) -> Option<f32> {
     let mut head = [0u8; 12];
     f.read_exact(&mut head).ok()?;
     if !head.starts_with(b"RIFF") || &head[8..] != b"WAVE" {

@@ -102,11 +102,27 @@ impl Engine {
 
     /// Everything short of the final decisions. Training uses this directly.
     pub fn measure(&mut self, path: &Path) -> Result<Evidence, Error> {
+        self.hear(std::fs::File::open(path)?, path, || tags::read(path))
+    }
+
+    /// Analyse a file held in memory, where there is no disk to read from. `name` counts
+    /// as it does for a file: people write the key and tempo there.
+    pub fn analyze_bytes(&mut self, name: &str, bytes: Vec<u8>) -> Result<Analysis, Error> {
+        let path = Path::new(name);
+        let tags = tags::read_from(&bytes);
+        let evidence = self.hear(std::io::Cursor::new(bytes), path, || tags)?;
+        Ok(verdict::decide(&evidence, NameHint::from_path(path)))
+    }
+
+    fn hear<R>(&mut self, file: R, path: &Path, tags: impl FnOnce() -> Tags) -> Result<Evidence, Error>
+    where
+        R: std::io::Read + std::io::Seek + Send + Sync + 'static,
+    {
         let mut meter: Option<meter::Meter> = None;
         let mut resampler: Option<dsp::Resampler> = None;
         let mut mono = Vec::new();
         let mut half = Vec::new();
-        let mut stream = decode::decode(path, MAX_SECONDS, |x, channels, rate| {
+        let mut stream = decode::decode_from(file, path, MAX_SECONDS, |x, channels, rate| {
             mono.clear();
             meter.get_or_insert_with(|| meter::Meter::new(rate, channels)).push(x, channels, &mut mono);
             resampler
@@ -114,7 +130,7 @@ impl Engine {
                 .push(&mono, &mut half);
             true
         })?;
-        let mut tags = tags::read(path);
+        let mut tags = tags();
         tags.fill(std::mem::take(&mut stream.tags));
         stream.tags = tags;
         if let Some(r) = resampler.as_mut() {

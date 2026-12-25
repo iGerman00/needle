@@ -6,6 +6,7 @@
 | `crates/library` | Folder scanning, background workers, result cache, export |
 | `crates/app` | The desktop app |
 | `crates/cli` | The command-line tool |
+| `crates/web` | The engine for the website's checker. After changing it, `crates/core` or the scripts in `docs`, run `packaging/web.sh` |
 | `docs` | The website, served by GitHub Pages |
 | `training` | Scripts that produce the models in `crates/core/models` |
 

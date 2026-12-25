@@ -2518,6 +2518,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "needle-web"
+version = "1.0.0"
+dependencies = [
+ "needle-core",
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

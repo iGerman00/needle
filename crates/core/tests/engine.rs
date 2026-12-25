@@ -209,6 +209,10 @@ fn reads_what_is_written_inside() {
     id3.extend(frames);
     append(&file.0, &[chunk(b"LIST", &[b"INFO".to_vec(), chunk(b"INAM", b"A title\0")].concat()), chunk(b"id3 ", &id3)]);
     let a = Engine::new().analyze(&file.0).unwrap();
+    // The website hands over bytes instead of a path; nothing may come out different.
+    let name = file.0.file_name().unwrap().to_str().unwrap();
+    let b = Engine::new().analyze_bytes(name, std::fs::read(&file.0).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
     let tags = a.tags.as_ref().unwrap();
     assert_eq!((tags.title.as_deref(), tags.artist.as_deref()), (Some("A title"), Some("Someone")));
     assert_eq!(a.tag_key, Some(Key::new(9, Mode::Minor)));

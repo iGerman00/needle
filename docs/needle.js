@@ -51,6 +51,7 @@
       .map((v) => 255 * (v <= 0.0031308 ? 12.92 * clamp(v) : 1.055 * clamp(v) ** (1 / 2.4) - 0.055));
   }
   const hour = (cam) => parseInt(cam) % 12;
+  window.hourColor = (cam) => rgb(hourColor(cam)); // for check.js
   for (const cap of document.querySelectorAll(".cap")) {
     cap.style.background = rgb(hourColor(cap.dataset.cam));
     cap.style.setProperty("--turn", hour(cap.dataset.cam) * 30 + "deg");
