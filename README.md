@@ -2,6 +2,8 @@
 
 Needle listens to your samples, loops and songs, and tells you their key, tempo, type and character. Point it at a folder. It works through the files in the background, and you can search, sort and audition while it does.
 
+**[needle.igerman.cc](https://needle.igerman.cc)** has downloads and a demo you can play.
+
 It is one small native program for Windows, macOS and Linux. It runs offline, has no account, and only ever opens your audio for reading.
 
 ## What it finds
@@ -103,6 +105,7 @@ The programs are `target/release/needle` and `target/release/needle-cli`.
 | `crates/library` | Folder scanning, background workers, result cache, export |
 | `crates/app` | The desktop app |
 | `crates/cli` | The command-line tool |
+| `docs` | The website, served by GitHub Pages |
 | `training` | Scripts that produce the models in `crates/core/models` |
 
 Decoding streams through the meters and a resampler into two spectral front ends: one for rhythm and timbre, one for pitch. Each proposes candidates, and small neural networks (131 KB in total) pick between them.
@@ -117,6 +120,10 @@ cargo run --release -p needle-core --example dump -- 8 < list.txt > training/dat
 python training/train.py training/data crates/core/models          # scores on held-out packs
 python training/train.py training/data crates/core/models --final  # refit on everything
 ```
+
+## Releasing
+
+The website links to the newest GitHub release, so every release needs files with exactly these names: `Needle-windows-x64.zip`, `Needle-macos.dmg` and `Needle-linux-x64.tar.gz`.
 
 ## Licence
 

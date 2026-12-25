@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needle: key, tempo and type for every sound you own</title>
+<meta name="description" content="A free desktop app that finds the key, tempo, type and loudness of your samples, loops and songs. Works offline on Windows, macOS and Linux.">
+<link rel="canonical" href="https://needle.igerman.cc/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Needle">
+<meta property="og:description" content="Key, tempo and type for every sound you own. Free, for Windows, macOS and Linux.">
+<meta property="og:url" content="https://needle.igerman.cc/">
+<meta property="og:image" content="https://needle.igerman.cc/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#484c4d">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="touch-icon.png">
+<link rel="preload" href="fonts/fira-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#main"><img src="icon.png" alt="" width="36" height="36">Needle</a>
+  <nav><a href="#download">Download</a><a href="https://github.com/iGerman00/needle">Source</a></nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="pitch">
+    <h1>Key, tempo and type for every sound you own</h1>
+    <p class="lead">Point Needle at a folder of samples, loops or songs. It listens to all of them, and then you can search, sort and play them by what they sound like.</p>
+    <p class="actions">
+      <a class="button lit" id="get" href="#download">Download Needle</a>
+      <a class="button" href="https://github.com/iGerman00/needle">View the source</a>
+    </p>
+    <p class="note">Free and open source. No account, and nothing leaves your computer.</p>
+  </div>
+
+  <div class="console" role="group" aria-label="Try Needle with six loops">
+    <svg class="vu" viewBox="0 0 304 118" aria-hidden="true">
+      <defs>
+        <radialGradient id="bulb" gradientUnits="userSpaceOnUse" cx="152" cy="120" r="181"><stop offset="0" stop-color="#fff4d2" stop-opacity=".8"/><stop offset="1" stop-color="#fff4d2" stop-opacity="0"/></radialGradient>
+        <clipPath id="card"><rect x="6" y="6" width="292" height="106" rx="3"/></clipPath>
+      </defs>
+      <rect width="304" height="118" rx="7" fill="#161718"/>
+      <rect class="paper" x="6" y="6" width="292" height="106" rx="3"/>
+      <g clip-path="url(#card)">
+        <rect class="glow" x="6" y="6" width="292" height="106" fill="url(#bulb)"/>
+        <path class="ink" d="M67.0 70.6A120.8 120.8 0 0 1 190.5 42.0"/><path class="over" d="M191.0 40.6A122.3 122.3 0 0 1 238.0 69.6"/><path class="ink" d="M77.0 61.8L72.7 56.3"/><text x="68.0" y="54.4">20</text><path class="ink" d="M101.6 46.7L98.6 40.4"/><text x="95.5" y="37.6">10</text><path class="ink" d="M117.8 40.6L115.9 33.9"/><text x="113.7" y="30.7">7</text><path class="ink" d="M132.9 37.2L131.8 30.3"/><text x="130.6" y="26.9">5</text><path class="ink" d="M152.2 35.7L152.2 28.7"/><text x="152.3" y="25.2">3</text><path class="ink" d="M176.5 38.2L177.9 31.4"/><text x="179.4" y="28.0">1</text><path class="ink" d="M190.5 42.0L192.7 35.4"/><text x="195.1" y="32.3">0</text><path class="hot" d="M205.5 48.2L208.6 41.9"/><path class="hot" d="M221.2 57.5L225.2 51.8"/><path class="hot" d="M237.0 70.6L241.9 65.6"/><text x="247.2" y="64.3" class=hot>3</text>
+        <text class="unit" x="152" y="92">VU</text>
+        <g id="hand" transform="rotate(-47 152 156.5)"><path class="shade" d="M155 156V34"/><path class="needle" d="M152 156V31"/></g>
+        <circle cx="152" cy="156.5" r="55" fill="#1b1c1d"/>
+      </g>
+    </svg>
+
+    <ul class="well list"><li><button type="button" class="row" data-i="0" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Late Train Keys</span><span class="key"><i class="cap" data-cam="2A"></i>D#m</span><span class="bpm">84</span></button></li><li><button type="button" class="row" data-i="1" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Neon Ladder</span><span class="key"><i class="cap" data-cam="12A"></i>C#m</span><span class="bpm">138</span></button></li><li><button type="button" class="row" data-i="2" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Porch Strings</span><span class="key"><i class="cap" data-cam="10B"></i>D</span><span class="bpm">96</span></button></li><li><button type="button" class="row" data-i="3" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Rolling Break</span><span class="key"></span><span class="bpm">172</span></button></li><li><button type="button" class="row" data-i="4" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Rubber Bass</span><span class="key"><i class="cap" data-cam="9A"></i>Em</span><span class="bpm">110</span></button></li><li><button type="button" class="row" data-i="5" aria-pressed="false"><span class="mark" aria-hidden="true"></span><span class="name">Warehouse Groove</span><span class="key"></span><span class="bpm">124</span></button></li></ul>
+
+    <div class="now">
+      <button type="button" class="button play" id="play" aria-label="Play"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="tri" d="M6 4l10 6-10 6z"/><path class="bars" d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z"/></svg></button>
+      <div class="well wave" id="wave" aria-hidden="true"></div>
+    </div>
+
+    <div class="readout" aria-live="polite">
+      <svg class="dial" viewBox="0 0 100 100" aria-hidden="true">
+        <g class="ticks"><path d="M50 5V10" transform="rotate(0 50 50)"/><path d="M50 5V10" transform="rotate(30 50 50)"/><path d="M50 5V10" transform="rotate(60 50 50)"/><path d="M50 5V10" transform="rotate(90 50 50)"/><path d="M50 5V10" transform="rotate(120 50 50)"/><path d="M50 5V10" transform="rotate(150 50 50)"/><path d="M50 5V10" transform="rotate(180 50 50)"/><path d="M50 5V10" transform="rotate(210 50 50)"/><path d="M50 5V10" transform="rotate(240 50 50)"/><path d="M50 5V10" transform="rotate(270 50 50)"/><path d="M50 5V10" transform="rotate(300 50 50)"/><path d="M50 5V10" transform="rotate(330 50 50)"/></g>
+        <circle cx="50" cy="50" r="31" fill="#1b1d1e"/>
+        <g class="ribs"><path d="M50 20V24" transform="rotate(0 50 50)"/><path d="M50 20V24" transform="rotate(10 50 50)"/><path d="M50 20V24" transform="rotate(20 50 50)"/><path d="M50 20V24" transform="rotate(30 50 50)"/><path d="M50 20V24" transform="rotate(40 50 50)"/><path d="M50 20V24" transform="rotate(50 50 50)"/><path d="M50 20V24" transform="rotate(60 50 50)"/><path d="M50 20V24" transform="rotate(70 50 50)"/><path d="M50 20V24" transform="rotate(80 50 50)"/><path d="M50 20V24" transform="rotate(90 50 50)"/><path d="M50 20V24" transform="rotate(100 50 50)"/><path d="M50 20V24" transform="rotate(110 50 50)"/><path d="M50 20V24" transform="rotate(120 50 50)"/><path d="M50 20V24" transform="rotate(130 50 50)"/><path d="M50 20V24" transform="rotate(140 50 50)"/><path d="M50 20V24" transform="rotate(150 50 50)"/><path d="M50 20V24" transform="rotate(160 50 50)"/><path d="M50 20V24" transform="rotate(170 50 50)"/><path d="M50 20V24" transform="rotate(180 50 50)"/><path d="M50 20V24" transform="rotate(190 50 50)"/><path d="M50 20V24" transform="rotate(200 50 50)"/><path d="M50 20V24" transform="rotate(210 50 50)"/><path d="M50 20V24" transform="rotate(220 50 50)"/><path d="M50 20V24" transform="rotate(230 50 50)"/><path d="M50 20V24" transform="rotate(240 50 50)"/><path d="M50 20V24" transform="rotate(250 50 50)"/><path d="M50 20V24" transform="rotate(260 50 50)"/><path d="M50 20V24" transform="rotate(270 50 50)"/><path d="M50 20V24" transform="rotate(280 50 50)"/><path d="M50 20V24" transform="rotate(290 50 50)"/><path d="M50 20V24" transform="rotate(300 50 50)"/><path d="M50 20V24" transform="rotate(310 50 50)"/><path d="M50 20V24" transform="rotate(320 50 50)"/><path d="M50 20V24" transform="rotate(330 50 50)"/><path d="M50 20V24" transform="rotate(340 50 50)"/><path d="M50 20V24" transform="rotate(350 50 50)"/></g>
+        <circle id="cap" cx="50" cy="50" r="24.5"/>
+        <path id="pointer" d="M50 27V41"/>
+      </svg>
+      <p class="keyname"><b id="key">D#m</b><span id="cam">2A</span></p>
+      <p class="tempo"><span class="counter" id="counter" aria-hidden="true"></span><span class="sr" id="bpm">84 BPM</span><span id="kind">Keys loop</span></p>
+    </div>
+  </div>
+</section>
+
+<figure class="shot">
+  <picture>
+    <source media="(max-width: 700px)" srcset="small.webp" width="840" height="1240">
+    <img src="window-1x.webp" srcset="window-1x.webp 1240w, window.webp 2480w" sizes="(max-width: 1240px) 94vw, 1160px" width="2480" height="1600" alt="The Needle window: folders and types on the left, a list of sounds with key, tempo, length and loudness in the middle, and the playing sound’s meter, key, tempo and character on the right.">
+  </picture>
+</figure>
+
+<section class="split">
+  <h2>What it finds</h2>
+  <dl>
+    <div><dt>Tempo</dt><dd>To a fraction of a BPM, with half and double time one click away.</dd></div>
+    <div><dt>Key</dt><dd>In sharps, flats, Camelot or Open Key. One-shots and 808s get their root note.</dd></div>
+    <div><dt>Type</dt><dd>Kick, snare, hat, bass, pad, vocal, full mix and ten more, as one-shots, loops or songs.</dd></div>
+    <div><dt>Level</dt><dd>Loudness in LUFS, true peak, stereo width and tuning.</dd></div>
+    <div><dt>Character</dt><dd>Energy, dance, mood, brightness, punch and tonality.</dd></div>
+    <div><dt>Tags</dt><dd>Artist, album, genre, label and cover, even from inside a WAV.</dd></div>
+  </dl>
+</section>
+
+<section class="split picture">
+  <div>
+    <h2>Fits beside your session</h2>
+    <ul class="points">
+      <li><b>Drag sounds out</b> of the list and into your DAW.</li>
+      <li><b>Goes with this</b> finds sounds in a matching key and a close tempo.</li>
+      <li><b>Check</b> reads a file without adding it to your library.</li>
+      <li><b>The small window</b> holds the essentials in a corner of your screen.</li>
+      <li><b>Ctrl+Alt+N</b> can bring Needle up from anywhere, ready to search.</li>
+      <li><b>It stays light.</b> Each folder is analysed once, and an idle Needle uses no processor time.</li>
+    </ul>
+  </div>
+  <img src="key-wheel.webp" loading="lazy" width="840" height="1240" alt="Needle’s small window with the key wheel open over the list of sounds.">
+</section>
+
+<section class="split">
+  <div>
+    <h2>How often it is right</h2>
+    <p>No detector is always right. Needle says how sure it is, and leaves a value out when the sound does not support one. Click any reading to correct it, and it stays corrected.</p>
+  </div>
+  <div>
+    <table class="score"><thead class="sr"><tr><th>Test</th><th>Meter</th><th>Right</th><th>Out of</th></tr></thead><tbody><tr><th scope="row">Loop or one-shot</th><td class="track"><span style="--v:97%"></span></td><td class="num">97%</td><td class="of">told apart</td></tr><tr><th scope="row">Song tempo</th><td class="track"><span style="--v:97%"></span></td><td class="num">97%</td><td class="of">83 of 86, allowing half or double time</td></tr><tr><th scope="row">Song key</th><td class="track"><span style="--v:93%"></span></td><td class="num">93%</td><td class="of">43 of 46, exact or harmonically compatible</td></tr><tr><th scope="row">One-shot root note</th><td class="track"><span style="--v:87%"></span></td><td class="num">87%</td><td class="of">of 141 sounds</td></tr><tr><th scope="row">Loop tempo</th><td class="track"><span style="--v:86%"></span></td><td class="num">86%</td><td class="of">of 1,591 loops, exact</td></tr><tr><th scope="row">Sound type</th><td class="track"><span style="--v:67%"></span></td><td class="num">67%</td><td class="of">of 3,556 sounds, 91% when Needle is confident</td></tr><tr><th scope="row">Loop key</th><td class="track"><span style="--v:64%"></span></td><td class="num">64%</td><td class="of">of 571 loops, exact</td></tr></tbody></table>
+    <p class="note">Loops and one-shots were scored on sample packs Needle was never trained on. The songs were also used during development. <a href="https://github.com/iGerman00/needle#accuracy">How this was measured</a></p>
+  </div>
+</section>
+
+<section class="download" id="download">
+  <h2>Download</h2>
+  <div class="systems">
+    <div data-os="windows"><h3>Windows</h3><p>Windows 10 or later, 64-bit. Unzip it and open Needle.</p><a class="button" href="https://github.com/iGerman00/needle/releases/latest/download/Needle-windows-x64.zip">Download for Windows</a><p class="note">Windows may say it protected your PC, because the app is not signed. Choose More info, then Run anyway.</p></div>
+    <div data-os="mac"><h3>macOS</h3><p>macOS 11 or later, Apple silicon and Intel. Drag Needle to Applications.</p><a class="button" href="https://github.com/iGerman00/needle/releases/latest/download/Needle-macos.dmg">Download for macOS</a><p class="note">macOS blocks the first launch, because the app is not notarised. Open System Settings, Privacy &amp; Security, and choose Open Anyway.</p></div>
+    <div data-os="linux"><h3>Linux</h3><p>64-bit, X11 or Wayland. Unpack it and run needle.</p><a class="button" href="https://github.com/iGerman00/needle/releases/latest/download/Needle-linux-x64.tar.gz">Download for Linux</a><p class="note">Needs ALSA, which nearly every desktop already has.</p></div>
+  </div>
+</section>
+</main>
+
+<footer><p>Needle is free under the MIT licence. Made by <a href="https://igerman.cc">iGerman</a>.</p></footer>
+<script>window.tracks=[{"file":"late-train-keys","name":"Late Train Keys","kind":"Keys loop","key":"D#m","cam":"2A","bpm":84,"length":11.429,"peaks":[79,93,82,67,59,59,52,53,47,44,28,82,91,82,76,68,76,59,84,92,76,60,60,43,48,51,49,41,27,83,92,91,62,57,62,54,98,96,88,87,64,64,61,55,47,42,29,80,96,82,83,67,73,60,100,94,91,70,61,49,47,47,45,36,25,98,92,85,74,66,62,55]},{"file":"neon-ladder","name":"Neon Ladder","kind":"Synth loop","key":"C#m","cam":"12A","bpm":138,"length":6.957,"peaks":[86,89,90,96,87,92,83,87,90,86,89,91,96,90,90,83,88,91,90,79,89,85,92,83,90,91,94,90,85,90,88,91,85,91,92,94,88,92,89,100,90,100,87,89,82,99,87,89,98,91,100,86,88,82,96,93,86,92,99,91,92,90,98,89,92,86,92,97,93,92,90,98]},{"file":"porch-strings","name":"Porch Strings","kind":"Orchestral loop","key":"D","cam":"10B","bpm":96,"length":10.0,"peaks":[100,83,92,84,88,80,86,74,47,72,45,86,57,80,67,84,75,51,83,68,81,61,78,72,73,69,60,84,50,83,64,84,78,75,72,58,84,68,81,71,81,68,94,82,47,82,57,74,51,78,79,86,86,59,92,65,92,78,95,88,97,75,55,76,54,70,54,81,63,85,94,78]},{"file":"rolling-break","name":"Rolling Break","kind":"Drums","key":"","cam":"","bpm":172,"length":5.581,"peaks":[88,50,52,34,88,64,46,38,32,34,35,96,71,91,63,55,39,62,94,50,67,34,79,60,53,40,31,29,31,100,70,98,64,49,36,73,91,50,56,41,85,55,49,42,34,29,34,92,76,98,64,46,42,75,91,50,64,34,81,57,60,40,32,30,30,99,71,91,64,52,39,20]},{"file":"rubber-bass","name":"Rubber Bass","kind":"Bass loop","key":"Em","cam":"9A","bpm":110,"length":8.727,"peaks":[72,64,58,74,72,63,75,69,63,91,65,58,74,72,95,86,64,55,73,64,56,74,72,62,75,69,63,91,65,58,74,72,95,86,64,55,72,68,61,75,71,63,74,73,65,100,71,63,75,71,98,92,68,59,74,63,58,75,72,63,73,72,63,76,67,60,76,72,100,98,64,56]},{"file":"warehouse-groove","name":"Warehouse Groove","kind":"Drums","key":"","cam":"","bpm":124,"length":7.742,"peaks":[71,43,60,46,96,63,66,63,45,66,34,57,45,96,68,57,53,38,70,48,58,44,98,66,67,62,45,69,34,57,46,98,66,55,54,40,69,48,57,44,100,54,64,60,43,67,36,53,46,99,61,61,55,35,68,43,56,61,99,77,72,70,44,66,31,55,62,99,83,56,54,35]}]</script>
+<script src="needle.js"></script>
+</body>
+</html>
