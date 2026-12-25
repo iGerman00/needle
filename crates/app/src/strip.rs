@@ -157,7 +157,7 @@ impl App {
         let inner = r.shrink2(vec2(9.0, 7.0));
         let grown = self.motion.from(("wave", &path), 0.0, 1.0, crate::motion::Feel(14.0, 0.78));
         // Too narrow for a bar each, neighbours share one.
-        let share = (thumb.len() as f32 * 2.4 / inner.width().max(1.0)).ceil().max(1.0) as usize;
+        let share = (thumb.len() as f32 * 1.7 / inner.width().max(1.0)).ceil().max(1.0) as usize;
         let thumb: Vec<u8> = thumb.chunks(share).filter_map(|t| t.iter().copied().max()).collect();
         widgets::wave(ui.painter(), inner, &thumb, FAINT, LAMP, part, grown);
         if loaded {
