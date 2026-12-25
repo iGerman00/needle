@@ -186,6 +186,14 @@ dd { margin-top: 4px; }
 .score .track span { display: block; width: var(--v); height: 100%; border-radius: 5px; background: linear-gradient(#f8d282, #e2ab48); box-shadow: inset 0 1px rgb(255 255 255 / .4); }
 .score .num { font: 500 1.1875rem/1 var(--condensed); text-align: right; }
 .score .of { grid-column: 2 / -1; font-size: .9375rem; line-height: 1.4; color: var(--quiet); }
+.versus-title { margin: 40px 0 10px; }
+.versus { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+.versus th { font-weight: 400; text-align: left; padding: 9px 0; }
+.versus thead th { font-size: .9375rem; color: var(--quiet); }
+.versus thead th + th, .versus td { width: 28%; text-align: right; }
+.versus td { font: 500 1.1875rem/1 var(--condensed); padding: 9px 0; }
+.versus .best { color: var(--lamp); }
+.versus .none { font-family: inherit; font-weight: 400; font-size: .9375rem; color: var(--quiet); }
 
 .download { padding-bottom: var(--gap); scroll-margin-top: 24px; }
 .systems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px clamp(28px, 4vw, 56px); margin-top: 28px; }

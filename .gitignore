@@ -4,3 +4,5 @@
 /training/private
 *.png.tmp
 /dist
+# GiantSteps, fetched by bench/bench.py.
+/bench/data

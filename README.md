@@ -43,6 +43,8 @@ Closing the window keeps Needle in the tray. Settings can change that, or send i
 
 Loops and one-shots come from sample packs the models were not trained on, checked against the key and tempo in their file names. The [songs](training/songs_reference.txt) were also used during development, so expect a little less on others.
 
+[bench](bench) compares Needle with librosa, Essentia and Beat This! on a public set of electronic music.
+
 ## Command line
 
 ```
