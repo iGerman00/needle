@@ -36,6 +36,7 @@ Needle has two tabs.
 | Move sounds to your DAW | Drag them out of the list, or Ctrl/Cmd C and paste |
 | Pick several | Ctrl/Cmd or Shift click, Ctrl/Cmd A |
 | Correct a reading | Click the key, tempo or type beside the waveform |
+| Remove sounds from the library | Delete or Backspace, or right-click. Enter confirms |
 | Switch tabs | Ctrl/Cmd 1 and 2 |
 | Clear every filter | Esc |
 
@@ -57,6 +58,8 @@ Click a key, tempo or type to set it yourself. Tempo can be tapped. With several
 | Results | `~/.cache/Needle/results.redb` | `~/Library/Caches/Needle/results.redb` | `%LOCALAPPDATA%\Needle\results.redb` |
 
 Results are a cache, so a folder is only analysed once, and deleting the file costs nothing but time. Corrections cannot be recomputed: back that file up. They follow a file that is moved, by its name and size. Your audio files are never changed.
+
+Removing a sound never touches the file either. Needle remembers it in `removed.json`, beside the corrections, so that scanning its folder again does not bring it back. To undo that, right-click the folder and choose **Bring back removed sounds**, or add the file again.
 
 ## Accuracy
 
@@ -112,14 +115,7 @@ Decoding streams through the meters and a resampler into two spectral front ends
 
 To add a measurement, compute it in `Engine::describe`, carry it through `Evidence`, and expose it on `Analysis`. Raise `ENGINE_VERSION` in `crates/library` so cached results are redone.
 
-To retrain:
-
-```
-python training/make_lists.py paths.txt /path/to/samples list.txt
-cargo run --release -p needle-core --example dump -- 8 < list.txt > training/data/samples.ndjson
-python training/train.py training/data crates/core/models          # scores on held-out packs
-python training/train.py training/data crates/core/models --final  # refit on everything
-```
+To train the models on your own sounds, see [training/README.md](training/README.md).
 
 ## Releasing
 

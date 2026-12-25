@@ -5,10 +5,11 @@
 
 pub mod export;
 mod fixes;
+mod removed;
 mod store;
 mod workers;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -67,7 +68,7 @@ enum Event {
     Cache(HashMap<Vec<u8>, Record>),
     Found(usize, Vec<Found>),
     Scanned { root: usize, missing: bool },
-    Done { id: usize, size: u64, modified: u64, result: Result<Box<Analysis>, String> },
+    Done { id: usize, path: PathBuf, size: u64, modified: u64, result: Result<Box<Analysis>, String> },
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -80,6 +81,7 @@ pub struct Library {
     waiting_roots: Vec<usize>,
     store: Option<store::Writer>,
     fixes: fixes::Fixes,
+    removed: removed::Removed,
     pool: Pool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -117,6 +119,7 @@ impl Library {
             waiting_roots: Vec::new(),
             store: None,
             fixes: fixes::Fixes::default(),
+            removed: removed::Removed::default(),
             pool: Pool::new(threads, tx.clone(), wake.clone()),
             tx: tx.clone(),
             rx,
@@ -138,6 +141,11 @@ impl Library {
     /// Read corrections from `file` and keep new ones there. Call before adding folders.
     pub fn keep_fixes_in(&mut self, file: &Path) {
         self.fixes = fixes::Fixes::open(file);
+    }
+
+    /// Remember removed sounds in `file`. Call before adding folders.
+    pub fn keep_removed_in(&mut self, file: &Path) {
+        self.removed = removed::Removed::open(file);
     }
 
     /// Go by the corrections in `other`, without adding to them.
@@ -236,14 +244,67 @@ impl Library {
 
     /// Forget a folder. Files on disk and cached results stay.
     pub fn remove_root(&mut self, id: usize) {
-        if let Some(r) = self.roots.get_mut(id) {
-            *r = None;
+        if let Some(root) = self.roots.get_mut(id).and_then(Option::take)
+            && self.removed.forget(&root.path) > 0
+        {
+            // Worst case the list keeps a few names nothing refers to.
+            let _ = self.removed.save();
         }
+        self.drop_entries(|e| e.root == id);
+    }
+
+    /// Take single sounds out, and keep them out when their folder is scanned again.
+    /// Files on disk stay. Entry numbers shift.
+    pub fn remove(&mut self, ids: &[usize]) -> std::io::Result<()> {
+        let mut gone = HashSet::new();
+        for e in ids.iter().filter_map(|&i| self.entries.get(i)) {
+            if e.single {
+                self.roots[e.root] = None;
+            } else if gone.insert(e.path.clone()) {
+                self.removed.add(e.path.clone());
+                if let Some(Some(r)) = self.roots.get_mut(e.root) {
+                    r.files -= 1;
+                }
+            }
+        }
+        let roots = &self.roots;
+        let lost: HashSet<usize> = (0..roots.len()).filter(|&i| roots[i].is_none()).collect();
+        self.drop_entries(|e| lost.contains(&e.root) || gone.contains(&e.path));
+        self.removed.save()
+    }
+
+    /// How many sounds were removed from this folder.
+    pub fn removed_from(&self, folder: &Path) -> usize {
+        self.removed.within(folder)
+    }
+
+    /// Let removed sounds back in: this file, or all in this folder. They appear when
+    /// the folder is next scanned. Returns how many there were.
+    pub fn bring_back(&mut self, path: &Path) -> std::io::Result<usize> {
+        let n = self.removed.forget(path);
+        if n > 0 {
+            self.removed.save()?;
+        }
+        Ok(n)
+    }
+
+    fn drop_entries(&mut self, drop: impl Fn(&Entry) -> bool) {
         self.pool.clear();
-        self.entries.retain(|e| e.root != id);
+        let (out, kept) = std::mem::take(&mut self.entries).into_iter().partition(|e| drop(e));
+        self.entries = kept;
+        // Remembered, so that adding these again needs no second analysis.
+        if let Some(cache) = &mut self.cache {
+            let out: Vec<Entry> = out;
+            for e in out {
+                if let Status::Ready(a) = e.status {
+                    cache.insert(cache_key(&e.path), Record { version: ENGINE_VERSION, size: e.size, modified: e.modified, result: Ok(Arc::unwrap_or_clone(a)) });
+                }
+            }
+        }
         self.index = self.entries.iter().enumerate().map(|(i, e)| (e.path.clone(), i)).collect();
         self.done = self.entries.iter().filter(|e| !matches!(e.status, Status::Waiting)).count();
-        // Ids moved, so anything still in flight is matched against the new generation.
+        // Ids moved, so what was queued is queued again. Answers still on their way are
+        // recognised by their path.
         let jobs = self.entries.iter().enumerate().filter(|(_, e)| matches!(e.status, Status::Waiting)).map(|(i, e)| Job::new(i, e)).collect();
         self.pool.push(jobs);
     }
@@ -299,9 +360,11 @@ impl Library {
                         r.missing = missing;
                     }
                 }
-                Event::Done { id, size, modified, result } => {
-                    let Some(e) = self.entries.get_mut(id) else { continue };
-                    // Stale answer for a file that changed or moved in the list.
+                Event::Done { id, path, size, modified, result } => {
+                    // Its number may have changed since the work was handed out.
+                    let id = if self.entries.get(id).is_some_and(|e| e.path == path) { Some(id) } else { self.index.get(&path).copied() };
+                    let Some(e) = id.and_then(|i| self.entries.get_mut(i)) else { continue };
+                    // Stale answer for a file that changed, or one answered twice.
                     if e.size != size || e.modified != modified || !matches!(e.status, Status::Waiting) {
                         continue;
                     }
@@ -327,6 +390,9 @@ impl Library {
         let base = r.path.clone();
         let mut jobs = Vec::new();
         for f in files {
+            if f.path != base && self.removed.has(&f.path) {
+                continue;
+            }
             let cached = self.cache.as_mut().and_then(|c| c.remove(&cache_key(&f.path)));
             let status = match cached {
                 Some(c) if c.version == ENGINE_VERSION && c.size == f.size && c.modified == f.modified => match c.result {

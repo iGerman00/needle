@@ -12,6 +12,7 @@ mod litter;
 mod motion;
 mod page;
 mod player;
+mod remove;
 mod settings;
 mod stage;
 mod strip;

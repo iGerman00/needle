@@ -1,4 +1,6 @@
 /target
+# Measurements of our own sounds, and the scripts tied to them.
 /training/data
+/training/private
 *.png.tmp
 /dist

@@ -101,6 +101,11 @@ pub fn fixes_file() -> PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Needle").join("corrections.json")
 }
 
+/// Sounds removed from folders that stay in the library.
+pub fn removed_file() -> PathBuf {
+    fixes_file().with_file_name("removed.json")
+}
+
 pub fn config_file() -> PathBuf {
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Needle").join("settings.json")
 }

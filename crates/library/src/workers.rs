@@ -156,7 +156,7 @@ fn work(me: usize, shared: &Shared, tx: &Sender<Event>, wake: &Wake) {
                 Err("the decoder gave up on this file".into())
             }
         };
-        if tx.send(Event::Done { id: job.id, size: job.size, modified: job.modified, result }).is_err() {
+        if tx.send(Event::Done { id: job.id, path: job.path, size: job.size, modified: job.modified, result }).is_err() {
             return;
         }
         wake();

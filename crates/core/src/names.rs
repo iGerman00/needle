@@ -168,7 +168,7 @@ pub fn parse(text: &str) -> NameHint {
             hint.root = Some(root);
         }
     }
-    // "SHE_Bass_Loop_125_C#m_1": a plausible bare number beside a stated key.
+    // "ABC_Bass_Loop_125_C#m_1": a plausible bare number beside a stated key.
     if hint.bpm.is_none() && hint.root.is_some() {
         for i in 1..tokens.len() {
             let near = |j: usize| tokens.get(j).is_some_and(|t| parse_key(t).is_some());
@@ -190,16 +190,16 @@ mod tests {
         let t = |s: &str, bpm: Option<f32>, root: Option<u8>, mode: Option<Mode>| {
             assert_eq!(parse(s), NameHint { bpm, root, mode, kind: None }, "{s}");
         };
-        t("Cymatics - Vocal Essentials Vocoder Loop 9 - 128 BPM D# Maj", Some(128.0), Some(3), Some(Major));
-        t("Cymatics - Guitar Melody Loop 8 - 128 BPM Dmin", Some(128.0), Some(2), Some(Minor));
-        t("SHE_Bass_Loop_125_C#m_1", Some(125.0), Some(1), Some(Minor));
-        t("Ultrasonic - Riser 11 - 128 BPM - C", Some(128.0), Some(0), None);
-        t("VEDM Bass Shots  046 G", None, Some(7), None);
+        t("Northway - Vocal Essentials Vocoder Loop 9 - 128 BPM D# Maj", Some(128.0), Some(3), Some(Major));
+        t("Northway - Guitar Melody Loop 8 - 128 BPM Dmin", Some(128.0), Some(2), Some(Minor));
+        t("ABC_Bass_Loop_125_C#m_1", Some(125.0), Some(1), Some(Minor));
+        t("Overtone - Riser 11 - 128 BPM - C", Some(128.0), Some(0), None);
+        t("VXYZ Bass Shots  046 G", None, Some(7), None);
         t("10 Pad 126 Em", Some(126.0), Some(4), Some(Minor));
-        t("BSHE_Drum_Loop_15 (126 BPM)", Some(126.0), None, None);
-        t("KSHMR_Big_Kick_01__A_", None, Some(9), None);
+        t("BABC_Drum_Loop_15 (126 BPM)", Some(126.0), None, None);
+        t("NOVA_Big_Kick_01__A_", None, Some(9), None);
         t("Kick1", None, None, None);
-        t("A Little Sound - Same Thing", None, None, None);
+        t("A Small Band - Same Thing", None, None, None);
         t("Vocal 174bpm Bbmin", Some(174.0), Some(10), Some(Minor));
     }
 
@@ -220,7 +220,7 @@ mod tests {
     fn folder_fills_the_gaps() {
         let h = NameHint::from_path(Path::new("Kits/Kit5 (124 BPM, A#min)/Drop Bass.wav"));
         assert_eq!(h, NameHint { bpm: Some(124.0), root: Some(10), mode: Some(Minor), kind: Some(Kind::Bass) });
-        let h = NameHint::from_path(Path::new("Drumloops 120 BPM/VEDH Drumloop 077.wav"));
+        let h = NameHint::from_path(Path::new("Drumloops 120 BPM/VXYH Drumloop 077.wav"));
         assert_eq!(h.bpm, Some(120.0));
     }
 }

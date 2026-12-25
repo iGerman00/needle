@@ -81,6 +81,7 @@ impl App {
                 // Long jumps snap; sliding past hundreds of rows is noise.
                 let y = if (y - target).abs() > 12.0 { target } else { y };
                 let r = Rect::from_min_size(pos2(origin.x, origin.y + y * ROW), vec2(ui.available_width(), ROW)).shrink2(vec2(4.0, 1.0));
+                self.row_at = r.intersect(body_rect);
                 let p = ui.painter();
                 p.rect_filled(r, 4, mix(WELL, LAMP, 0.17));
                 gradient(p, Rect::from_min_max(r.min + vec2(3.0, 1.0), pos2(r.right() - 3.0, r.center().y)), light(20), light(5));
@@ -335,6 +336,9 @@ impl App {
             }
             if item(ui, reveal_label(), true) {
                 self.reveal(id);
+            }
+            if item(ui, if self.settings.checking { "Remove from Check" } else { "Remove from library…" }, true) {
+                self.ask_to_remove(Some(id));
             }
             // Last, as it empties the list this menu belongs to.
             if self.settings.checking && item(ui, "Clear Check", true) {

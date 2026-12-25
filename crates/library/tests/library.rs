@@ -145,3 +145,62 @@ fn checked_sounds_leave_no_trace_until_kept() {
     settle(&mut lib);
     assert_eq!(lib.entries[0].status.ready().unwrap().key(true), Some((key, Source::You)));
 }
+
+#[test]
+fn removed_sounds_stay_out_until_brought_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sounds, removed, cache) = (dir.path().join("sounds"), dir.path().join("removed.json"), dir.path().join("cache.redb"));
+    std::fs::create_dir_all(&sounds).unwrap();
+    for (i, n) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
+        tone(&sounds.join(n), 220.0 + 110.0 * i as f32);
+    }
+    let alone = dir.path().join("alone.wav");
+    tone(&alone, 500.0);
+    let names = |lib: &Library| {
+        let mut n: Vec<String> = lib.entries.iter().map(|e| e.name.clone()).collect();
+        n.sort();
+        n.join(" ")
+    };
+    let mut lib = open(&cache);
+    lib.keep_removed_in(&removed);
+    let root = lib.add(&sounds);
+    lib.add(&alone);
+    // Removed while still being analysed: every answer must reach the right sound.
+    while lib.entries.len() < 4 {
+        lib.poll();
+    }
+    let ids = [lib.find(&sounds.join("a.wav")).unwrap(), lib.find(&alone).unwrap()];
+    lib.remove(&ids).unwrap();
+    settle(&mut lib);
+    assert_eq!(names(&lib), "b.wav c.wav");
+    for e in &lib.entries {
+        let hz = e.status.ready().unwrap().pitch_hz.unwrap();
+        assert!((hz - if e.name == "b.wav" { 330.0 } else { 440.0 }).abs() < 3.0, "{} at {hz}", e.name);
+    }
+    assert_eq!(lib.roots.iter().flatten().count(), 1, "a file added on its own leaves with its root");
+    assert_eq!(lib.roots[root].as_ref().unwrap().files, 2);
+    assert!(sounds.join("a.wav").exists() && alone.exists());
+    lib.rescan(root);
+    settle(&mut lib);
+    assert_eq!(names(&lib), "b.wav c.wav");
+    drop(lib);
+
+    let mut lib = open(&cache);
+    lib.keep_removed_in(&removed);
+    let root = lib.add(&sounds);
+    settle(&mut lib);
+    assert_eq!(names(&lib), "b.wav c.wav");
+    assert_eq!(lib.removed_from(&sounds), 1);
+    assert_eq!(lib.bring_back(&sounds).unwrap(), 1);
+    lib.rescan(root);
+    settle(&mut lib);
+    assert_eq!(names(&lib), "a.wav b.wav c.wav");
+
+    // A folder taken out and added again starts afresh, from results already known.
+    lib.remove(&[0]).unwrap();
+    lib.remove_root(root);
+    lib.set_paused(true);
+    lib.add(&sounds);
+    settle(&mut lib);
+    assert_eq!(names(&lib), "a.wav b.wav c.wav");
+}

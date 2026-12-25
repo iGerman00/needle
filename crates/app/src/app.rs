@@ -43,7 +43,7 @@ const NARROW: f32 = 560.0;
 
 /// A list made to match one sound.
 pub struct Match {
-    id: u32,
+    pub id: u32,
     /// The filter that finds sounds to mix, or none when sorted by likeness.
     to: Option<Filter>,
     was: Filter,
@@ -126,6 +126,10 @@ pub struct App {
     pub pull: f32,
     pub next: Option<Change>,
     ghost: Option<Ghost>,
+    /// Waiting for a yes before these leave the library.
+    pub leaving: Option<Vec<PathBuf>>,
+    /// Where the selected row was last drawn.
+    pub row_at: Rect,
 }
 
 /// What came back from a file dialog.
@@ -144,6 +148,7 @@ impl App {
         let wake = Arc::new(move || ctx.request_repaint_after(Duration::from_millis(40)));
         let mut lib = Library::open(&settings::cache_file(), settings.effort.threads(), wake.clone());
         lib.keep_fixes_in(&settings::fixes_file());
+        lib.keep_removed_in(&settings::removed_file());
         for f in &settings.folders {
             lib.add(f);
         }
@@ -226,6 +231,8 @@ impl App {
             pull: 0.0,
             next: None,
             ghost: None,
+            leaving: None,
+            row_at: Rect::ZERO,
         };
         if app.settings.on_top {
             app.keep_on_top(&cc.egui_ctx);
@@ -505,9 +512,19 @@ impl App {
                 // The first of several is the one to look at.
                 self.sought.get_or_insert_with(|| p.clone());
             }
+            // Adding something again is how to undo removing it.
+            let back = match self.lib.bring_back(&p) {
+                Ok(n) => n > 0,
+                Err(e) => {
+                    self.say(format!("Could not save the change: {e}"));
+                    true
+                }
+            };
             // Anything inside a listed folder is there already.
             if kept && let Some(outer) = self.settings.folders.iter().find(|f| p != **f && p.starts_with(f)) {
-                if folder {
+                if back {
+                    self.lib.add(outer);
+                } else if folder {
                     let text = format!("Already included in {}", outer.file_name().unwrap_or(outer.as_os_str()).to_string_lossy());
                     self.say(text);
                 }
@@ -623,7 +640,7 @@ impl App {
         self.say(text);
     }
 
-    fn rearrange(&mut self) {
+    pub fn rearrange(&mut self) {
         let results_matter = self.sort.0 != Column::Name || self.filter.narrows();
         let stale = self.results_changed && self.arranged.elapsed() > Duration::from_millis(if results_matter { 500 } else { 250 });
         if !self.dirty && !stale {
@@ -649,6 +666,9 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        if self.leaving.is_some() {
+            return self.answer_keys(ctx);
+        }
         let typing = ctx.egui_wants_keyboard_input();
         let search = egui::Id::unique("search");
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
@@ -701,6 +721,10 @@ impl App {
             if space {
                 self.toggle_play();
             }
+            let empty = self.filter.text.is_empty();
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || (empty && i.consume_key(Modifiers::NONE, Key::Backspace))) {
+                self.ask_to_remove(None);
+            }
         }
         // Files copied in a file manager, or a path from anywhere.
         let pasted: Vec<PathBuf> = ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Paste(t) = e { Some(desktop::paths_in(t)) } else { None }).flatten().filter(|p| p.exists()).collect());
@@ -722,6 +746,9 @@ impl App {
             // Consumed so a focused button is not pressed as well.
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)) {
                 self.toggle_play();
+            }
+            if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace)) {
+                self.ask_to_remove(None);
             }
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
                 self.picked = self.rows.iter().copied().collect();
@@ -1021,6 +1048,11 @@ impl App {
                 r.context_menu(|ui| {
                     if ui.button("Scan again").clicked() {
                         self.lib.rescan(id);
+                        ui.close();
+                    }
+                    let gone = self.lib.removed_from(&root.path);
+                    if gone > 0 && ui.button(if gone == 1 { "Bring back 1 removed sound".into() } else { format!("Bring back {} removed sounds", grouped(gone)) }).clicked() {
+                        self.add_paths([root.path.clone()]);
                         ui.close();
                     }
                     if ui.button("Remove from Needle").on_hover_text("The files stay where they are").clicked() {
@@ -1411,6 +1443,7 @@ impl eframe::App for App {
         }
         self.scenes(ui, painted, list.shrink(1.0));
         self.foot(ui, foot);
+        self.confirm_removal(ui, list);
 
         if self.dragging {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);

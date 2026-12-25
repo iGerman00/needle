@@ -1,6 +1,6 @@
 # file name | tempo | key ("-" where published values disagree). Half and double tempo are scored separately.
 Michael Jackson - Billie Jean|117|F#m
-Alan Walker - Faded.mp3|90|D#m
+Alan Walker - Faded|90|D#m
 Alan Walker - The Spectre|128|C#m
 Avicii - Levels (Radio Edit)|126|C#m
 Avicii - Wake Me Up|124|Bm
@@ -9,11 +9,11 @@ Avicii - The Nights|126|F#
 Avicii - Waiting For Love|128|F#m
 Avicii - Without You|134|-
 Avicii - SOS|100|-
-Avicii - Lonely Together.mp3|103|-
+Avicii - Lonely Together|103|-
 Avicii - Fade Into Darkness|128|-
 Avicii - I Could Be The One|128|-
 Avicii - Silhouettes|128|-
-David Guetta - Titanium (feat. Sia).mp3|126|D#
+David Guetta - Titanium (feat. Sia)|126|D#
 Major Lazer - Lean On|98|Gm
 Martin Garrix - Animals|128|-
 The Chainsmokers - Closer|95|G#
@@ -48,7 +48,7 @@ Yellowcard - Ocean Avenue|174|-
 The Weeknd - Blinding Lights|171|Fm
 4 Non Blondes - What's Up|134|A
 Eric Prydz - Call On Me|126|-
-Bryan Adams - Summer Of '69.mp3|139|D
+Bryan Adams - Summer Of '69|139|D
 Haddaway - What Is Love|124|Gm
 Don Omar - Danza Kuduro|130|-
 Harry Styles - Watermelon Sugar|95|Dm
