@@ -116,14 +116,14 @@ impl Funnel {
     fn new(popup: Rect, button: Rect) -> Self {
         let sideways = popup.right() <= button.left() + 1.0 || popup.left() >= button.right() - 1.0;
         let after = if sideways { popup.center().x > button.center().x } else { popup.center().y > button.center().y };
-        let (edge, far, wide, middle, room) = match (sideways, after) {
-            (true, true) => (button.right(), popup.right(), popup.y_range(), button.center().y, button.height()),
-            (true, false) => (button.left(), popup.left(), popup.y_range(), button.center().y, button.height()),
-            (false, true) => (button.bottom(), popup.bottom(), popup.x_range(), button.center().x, button.width()),
-            (false, false) => (button.top(), popup.top(), popup.x_range(), button.center().x, button.width()),
+        let (edge, far, near, wide, middle, room) = match (sideways, after) {
+            (true, true) => (button.right(), popup.right(), popup.left(), popup.y_range(), button.center().y, button.height()),
+            (true, false) => (button.left(), popup.left(), popup.right(), popup.y_range(), button.center().y, button.height()),
+            (false, true) => (button.bottom(), popup.bottom(), popup.top(), popup.x_range(), button.center().x, button.width()),
+            (false, false) => (button.top(), popup.top(), popup.bottom(), popup.x_range(), button.center().x, button.width()),
         };
         let half = (room * 0.32).min(16.0);
-        Self { sideways, sign: if after { 1.0 } else { -1.0 }, edge, length: (far - edge).abs().max(1.0), wide: (wide.min, wide.max), mouth: (middle - half, middle + half) }
+        Self { sideways, sign: if after { 1.0 } else { -1.0 }, edge, length: (far - edge).abs().max((near - edge).abs()).max(1.0), wide: (wide.min, wide.max), mouth: (middle - half, middle + half) }
     }
 
     fn along(&self, p: Pos2) -> f32 {
@@ -140,9 +140,10 @@ impl Funnel {
         let pinch = ease(gone / 0.5);
         let pulled = ease((gone - 0.22) / 0.78) * self.length * 1.04;
         let along = self.along(p);
-        // Nothing passes the button; what gets there is inside it.
-        let along = if gone > 0.0 { (along - pulled).max(along.min(0.0)) } else { along };
-        let narrow = pinch * (1.0 - ease(along / self.length));
+        // Nothing passes the button; what gets there is inside it. Where there is no
+        // room beside the button the popup covers it, so some comes from behind.
+        let along = if along >= 0.0 { (along - pulled).max(0.0) } else { (along + pulled).min(0.0) };
+        let narrow = pinch * (1.0 - ease(along.abs() / self.length));
         let (from, to) = (lerp(self.wide.0..=self.mouth.0, narrow), lerp(self.wide.1..=self.mouth.1, narrow));
         let across = if self.sideways { p.y } else { p.x };
         let across = from + (across - self.wide.0) / (self.wide.1 - self.wide.0).max(1.0) * (to - from);
@@ -235,11 +236,12 @@ mod tests {
     #[test]
     fn popups_start_at_the_button_and_end_in_place() {
         let button = Rect::from_min_max(pos2(200.0, 100.0), pos2(240.0, 130.0));
-        for popup in [[(100.0, 136.0), (300.0, 500.0)], [(100.0, 0.0), (300.0, 94.0)], [(0.0, 20.0), (194.0, 220.0)], [(246.0, 20.0), (400.0, 220.0)]] {
+        for popup in [[(100.0, 136.0), (300.0, 500.0)], [(100.0, 0.0), (300.0, 94.0)], [(0.0, 20.0), (194.0, 220.0)], [(246.0, 20.0), (400.0, 220.0)], [(60.0, 10.0), (330.0, 180.0)], [(150.0, 90.0), (420.0, 400.0)]] {
             let popup = Rect::from_min_max(popup[0].into(), popup[1].into());
             let f = Funnel::new(popup, button);
             for p in [popup.min, popup.max, popup.center(), popup.right_top()] {
                 assert!(f.place(p, 0.0).distance(p) < 0.01, "{popup:?}");
+                // Shut, all of it is within the button, whichever side it came from.
                 assert!(button.expand(0.5).contains(f.place(p, 1.0)), "{popup:?}");
             }
         }

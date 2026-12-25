@@ -136,6 +136,35 @@ impl App {
         }
     }
 
+    /// The same buttons along the foot of the small window, last one first.
+    pub fn foot_actions(&mut self, ui: &mut Ui, busy: bool) {
+        let height = 23.0;
+        if !self.settings.checking {
+            if !busy && widgets::lamp_button(ui, &mut self.motion, vec2(80.0, height), "Add folder", false, LAMP).clicked() {
+                self.choose_folder(ui.ctx());
+            }
+            return;
+        }
+        if self.lib.entries.is_empty() {
+            return;
+        }
+        if widgets::lamp_button(ui, &mut self.motion, vec2(52.0, height), "Clear", false, LAMP).on_hover_text("Forget these. The files stay where they are.").clicked() {
+            self.next = Some(Change::Clear);
+        }
+        if busy {
+            return;
+        }
+        let some = self.picked.len() > 1;
+        let label = if some { format!("Add {}", grouped(self.picked.len())) } else { "Add all".into() };
+        if widgets::lamp_button(ui, &mut self.motion, vec2(66.0, height), &label, false, LAMP).on_hover_text("Add to your library").clicked() {
+            let ids: Vec<u32> = if some { self.picked.iter().copied().collect() } else { (0..self.lib.entries.len() as u32).collect() };
+            self.keep(&ids);
+        }
+        if ui.available_width() > 250.0 && widgets::lamp_button(ui, &mut self.motion, vec2(88.0, height), "Choose files", false, LAMP).clicked() {
+            self.choose_files(ui.ctx());
+        }
+    }
+
     pub fn clear_check(&mut self) {
         let roots: Vec<usize> = (0..self.lib.roots.len()).filter(|&i| self.lib.roots[i].is_some()).collect();
         for id in roots {

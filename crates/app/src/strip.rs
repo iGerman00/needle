@@ -78,30 +78,9 @@ impl App {
                     self.toggle_play();
                 }
             });
-            let looped = self.loop_on;
-            if widgets::icon_button(ui, &mut self.motion, vec2(38.0, 30.0), "Repeat", looped, LAMP, icons::repeat).clicked() {
-                self.loop_on = !looped;
-                self.loop_open = false;
-                self.player.set_looped(self.loop_on);
-            }
+            self.repeat_button(ui, vec2(38.0, 30.0));
             ui.add_space(4.0);
-            let (bar, r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click_and_drag());
-            r.widget_info(|| egui::WidgetInfo::slider(true, self.settings.volume as f64, "Volume"));
-            let line = Rect::from_center_size(bar.center(), vec2(bar.width() - 18.0, 4.0));
-            if let Some(q) = r.interact_pointer_pos().filter(|_| r.dragged() || r.clicked()) {
-                self.settings.volume = ((q.x - line.left()) / line.width()).clamp(0.0, 1.0);
-                self.apply_volume();
-            }
-            let p = ui.painter();
-            p.rect_filled(line.translate(vec2(0.0, 1.0)), 2, light(24));
-            p.rect_filled(line, 2, WELL);
-            let x = line.left() + line.width() * self.settings.volume;
-            p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.max.y)), 2, QUIET);
-            let grip = Rect::from_center_size(pos2(x, line.center().y), vec2(11.0, 19.0));
-            p.rect_filled(grip.translate(vec2(0.0, 1.5)), 3, dark(110));
-            p.rect_filled(grip, 3, shade(CAP, if r.hovered() { 0.35 } else { 0.22 }));
-            p.vline(x, grip.y_range().shrink(3.0), Stroke::new(1.4, LEGEND));
-            r.on_hover_text(format!("Volume {:.0}%", self.settings.volume * 100.0));
+            self.volume(ui, vec2(ui.available_width(), 30.0));
         });
         ui.add_space(14.0);
         self.key_and_tempo(ui, width, analysis);
@@ -130,14 +109,7 @@ impl App {
             ui.add_space(10.0);
             if let Some(id) = id {
                 ui.horizontal(|ui| {
-                    let half = vec2((width - 8.0) / 2.0, 30.0);
-                    let mixing = self.mixing(id);
-                    if widgets::lamp_button(ui, &mut self.motion, half, "Goes with this", mixing, LAMP).on_hover_text("List sounds in keys that mix, within 6% of this tempo").clicked() {
-                        self.goes_with(id);
-                    }
-                    if widgets::lamp_button(ui, &mut self.motion, half, "Similar sounds", self.like == Some(id), LAMP).on_hover_text("Sort everything by how close it sounds").clicked() {
-                        self.find_similar(id);
-                    }
+                    self.match_buttons(ui, vec2((width - 8.0) / 2.0, 30.0), Some(id));
                 });
             }
             if let (Some(tags), Some((_, path, _))) = (&a.tags, &current) {
@@ -184,6 +156,9 @@ impl App {
         let part = if loaded { (self.player.seconds() / seconds.max(0.01)).clamp(0.0, 1.0) } else { 0.0 };
         let inner = r.shrink2(vec2(9.0, 7.0));
         let grown = self.motion.from(("wave", &path), 0.0, 1.0, crate::motion::Feel(14.0, 0.78));
+        // Too narrow for a bar each, neighbours share one.
+        let share = (thumb.len() as f32 * 2.4 / inner.width().max(1.0)).ceil().max(1.0) as usize;
+        let thumb: Vec<u8> = thumb.chunks(share).filter_map(|t| t.iter().copied().max()).collect();
         widgets::wave(ui.painter(), inner, &thumb, FAINT, LAMP, part, grown);
         if loaded {
             let x = inner.left() + inner.width() * part;
@@ -218,6 +193,43 @@ impl App {
         a.guess(self.settings.trust_labels).filter(|_| wanted)
     }
 
+    fn make_guess(&mut self) {
+        if let Some(path) = self.current().map(|c| c.0.path.clone()) {
+            self.guessed.insert(path);
+            // Once round the dial before it settles.
+            self.knob_turn += 12.0;
+        }
+    }
+
+    fn repeat_button(&mut self, ui: &mut Ui, size: egui::Vec2) {
+        let looped = self.loop_on;
+        if widgets::icon_button(ui, &mut self.motion, size, "Repeat", looped, LAMP, icons::repeat).clicked() {
+            self.loop_on = !looped;
+            self.loop_open = false;
+            self.player.set_looped(self.loop_on);
+        }
+    }
+
+    fn volume(&mut self, ui: &mut Ui, size: egui::Vec2) {
+        let (bar, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        r.widget_info(|| egui::WidgetInfo::slider(true, self.settings.volume as f64, "Volume"));
+        let line = Rect::from_center_size(bar.center(), vec2(bar.width() - 18.0, 4.0));
+        if let Some(q) = r.interact_pointer_pos().filter(|_| r.dragged() || r.clicked()) {
+            self.settings.volume = ((q.x - line.left()) / line.width()).clamp(0.0, 1.0);
+            self.apply_volume();
+        }
+        let p = ui.painter();
+        p.rect_filled(line.translate(vec2(0.0, 1.0)), 2, light(24));
+        p.rect_filled(line, 2, WELL);
+        let x = line.left() + line.width() * self.settings.volume;
+        p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.max.y)), 2, QUIET);
+        let grip = Rect::from_center_size(pos2(x, line.center().y), vec2(11.0, 19.0));
+        p.rect_filled(grip.translate(vec2(0.0, 1.5)), 3, dark(110));
+        p.rect_filled(grip, 3, shade(CAP, if r.hovered() { 0.35 } else { 0.22 }));
+        p.vline(x, grip.y_range().shrink(3.0), Stroke::new(1.4, LEGEND));
+        r.on_hover_text(format!("Volume {:.0}%", self.settings.volume * 100.0));
+    }
+
     /// Back to no key. Where every unclear key is guessed, the sound is marked instead.
     fn drop_guess(&mut self) {
         let Some(path) = self.current().map(|c| c.0.path.clone()) else { return };
@@ -237,7 +249,20 @@ impl App {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
         let ui = &mut ui;
 
-        let name = Rect::from_min_size(rect.min, vec2(rect.width(), 22.0));
+        // What it is, and a click to put that right.
+        let kind = a.map_or(String::new(), |a| {
+            let (kind, form) = (a.kind(trust).0, a.form());
+            format!("{}{}, {}", kind.label(), if form == Form::Loop { " loop" } else { "" }, clock(a.seconds))
+        });
+        let kind = ui.painter().layout_no_wrap(kind, legend(12.5), QUIET);
+        let what = Rect::from_min_max(pos2(rect.right() - kind.size().x - 12.0, rect.top()), pos2(rect.right(), rect.top() + 22.0));
+        let r = self.reading_button(ui, what, "type", a.is_some());
+        ui.painter().galley(pos2(what.left() + 6.0, what.center().y - kind.size().y / 2.0), kind, QUIET);
+        if let (Some(a), Some(id)) = (a, self.selected) {
+            self.type_menu(&r, id, a);
+        }
+
+        let name = Rect::from_min_max(rect.min, pos2(what.left() - 8.0, what.bottom()));
         let text = current.as_ref().map_or("Select a sound to hear it", |c| c.0.rsplit_once('.').map_or(c.0.as_str(), |s| s.0));
         let mut job = egui::text::LayoutJob::simple_singleline(text.into(), body(13.5), if current.is_some() { LEGEND } else { QUIET });
         job.wrap = egui::text::TextWrapping::truncate_at_width(name.width());
@@ -250,8 +275,17 @@ impl App {
             }
         }
 
-        let row = Rect::from_min_max(pos2(rect.left(), name.bottom() + 6.0), rect.max);
-        let key = Rect::from_min_max(pos2(row.right() - 150.0, row.top()), pos2(row.right() - 78.0, row.bottom()));
+        let row = Rect::from_min_size(pos2(rect.left(), name.bottom() + 6.0), vec2(rect.width(), 46.0));
+        // Short windows leave these to the right-click menu.
+        let more = Rect::from_min_max(pos2(rect.left(), row.bottom() + 8.0), rect.max);
+        if more.height() > 20.0 {
+            let mut ui = ui.new_child(UiBuilder::new().max_rect(more).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            ui.spacing_mut().item_spacing.x = 8.0;
+            self.match_buttons(&mut ui, vec2(((more.width() - 120.0) / 2.0).min(170.0), 28.0), self.selected.filter(|_| a.is_some()));
+            let rest = vec2(ui.available_width(), 28.0);
+            self.volume(&mut ui, rest);
+        }
+        let key = Rect::from_min_max(pos2(row.right() - 146.0, row.top()), pos2(row.right() - 78.0, row.bottom()));
         let tempo = Rect::from_min_max(pos2(row.right() - 74.0, row.top()), row.max);
         let mut left = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(row.min, pos2(key.left() - 8.0, row.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         left.spacing_mut().item_spacing.x = 8.0;
@@ -261,22 +295,62 @@ impl App {
                 self.toggle_play();
             }
         });
+        self.repeat_button(&mut left, vec2(32.0, row.height() - 4.0));
         let size = vec2(left.available_width(), row.height() - 2.0);
         self.big_wave(&mut left, size);
 
-        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())).or_else(|| self.guess(a).map(|g| g.show(notation))));
+        let guess = a.and_then(|a| self.guess(a));
+        let offer = guess.is_none() && a.is_some_and(|a| a.guess(trust).is_some());
+        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())).or(guess.map(|g| g.show(notation))));
         let bpm = a.and_then(|a| a.bpm(trust));
-        for (what, spot, big, under) in [
-            ("key", key, key_text, "key"),
-            ("tempo", tempo, bpm.map(|b| show_bpm(b.0)), "BPM"),
-        ] {
+        let under = match a {
+            _ if guess.is_some() => "guess",
+            _ if offer => "no clear key",
+            Some(a) if a.fix.keyless => "no key",
+            _ => "key",
+        };
+        for (what, spot, big, under) in [("key", key, key_text, under), ("tempo", tempo, bpm.map(|b| show_bpm(b.0)), "BPM")] {
             let r = self.reading_button(ui, spot, what, a.is_some());
-            ui.painter().text(pos2(spot.center().x, spot.top() + 15.0), Align2::CENTER_CENTER, big.unwrap_or("–".into()), legend(22.0), LEGEND);
-            ui.painter().text(pos2(spot.center().x, spot.bottom() - 9.0), Align2::CENTER_CENTER, under, legend(11.5), QUIET);
+            let (guessed, offered) = (what == "key" && guess.is_some(), what == "key" && offer);
+            let base = pos2(spot.center().x - if guessed { 11.0 } else { 0.0 }, spot.bottom() - 9.0);
+            ui.painter().text(base, Align2::CENTER_CENTER, under, legend(11.5), QUIET);
+            if offered {
+                let at = Rect::from_center_size(pos2(spot.center().x, spot.top() + 15.0), vec2(56.0, 23.0));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
+                if widgets::lamp_button(&mut ui, &mut self.motion, at.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked() {
+                    self.make_guess();
+                }
+            } else {
+                ui.painter().text(pos2(spot.center().x, spot.top() + 15.0), Align2::CENTER_CENTER, big.unwrap_or("–".into()), legend(22.0), if guessed { QUIET } else { LEGEND });
+            }
+            if guessed {
+                let at = Rect::from_center_size(base + vec2(28.0, -0.5), vec2(20.0, 17.0));
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(at));
+                if widgets::icon_button(&mut ui, &mut self.motion, at.size(), "Drop the guess", false, LAMP, icons::cross).on_hover_text("Drop the guess and leave it without a key").clicked() {
+                    self.drop_guess();
+                }
+            }
             if let (Some(a), Some(id)) = (a, self.selected) {
                 if what == "key" { self.key_menu(&r, id, a) } else { self.tempo_fix_menu(&r, id, a) }
             }
         }
+    }
+
+    /// The two ways to find company for a sound.
+    fn match_buttons(&mut self, ui: &mut Ui, size: egui::Vec2, id: Option<u32>) {
+        let mixing = id.is_some_and(|id| self.mixing(id));
+        ui.add_enabled_ui(id.is_some(), |ui| {
+            let mix = widgets::lamp_button(ui, &mut self.motion, size, "Goes with this", mixing, LAMP).on_hover_text("List sounds in keys that mix, within 6% of this tempo").clicked();
+            let like = widgets::lamp_button(ui, &mut self.motion, size, "Similar sounds", id.is_some() && self.like == id, LAMP).on_hover_text("Sort everything by how close it sounds").clicked();
+            if let Some(id) = id {
+                if mix {
+                    self.goes_with(id);
+                }
+                if like {
+                    self.find_similar(id);
+                }
+            }
+        });
     }
 
     fn key_and_tempo(&mut self, ui: &mut Ui, width: f32, analysis: Option<&Analysis>) {
@@ -356,12 +430,8 @@ impl App {
         if offer.is_some() && guess.is_none() {
             let spot = Rect::from_min_size(pos2(x, area.top() + 65.0), vec2(62.0, 22.0));
             let mut ui = ui.new_child(UiBuilder::new().max_rect(spot));
-            if widgets::lamp_button(&mut ui, &mut self.motion, spot.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked()
-                && let Some(path) = self.current().map(|c| c.0.path.clone())
-            {
-                self.guessed.insert(path);
-                // Once round the dial before it settles.
-                self.knob_turn += 12.0;
+            if widgets::lamp_button(&mut ui, &mut self.motion, spot.size(), "Guess", false, LAMP).on_hover_text("Name the nearest key anyway. It may well be wrong.").clicked() {
+                self.make_guess();
             }
         }
 

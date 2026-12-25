@@ -35,6 +35,11 @@ const FOOT: f32 = 30.0;
 const GAP: f32 = 12.0;
 /// Height of the strip along the bottom of the small window.
 const BAR: f32 = 74.0;
+/// The same with room for a second row of buttons, and the window height that takes.
+const TALL_BAR: f32 = 112.0;
+const TALL: f32 = 470.0;
+/// Under this width the filters leave the search row for the one below.
+const NARROW: f32 = 560.0;
 
 /// A list made to match one sound.
 pub struct Match {
@@ -559,7 +564,7 @@ impl App {
         }
     }
 
-    fn choose_folder(&mut self, ctx: &egui::Context) {
+    pub fn choose_folder(&mut self, ctx: &egui::Context) {
         self.ask(ctx, || rfd::FileDialog::new().set_title("Choose a folder of sounds").pick_folder().map_or(Choice::Nothing, Choice::Folder));
     }
 
@@ -743,7 +748,7 @@ impl App {
         let ui = &mut ui;
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        let small = rect.width() < 560.0;
+        let small = rect.width() < NARROW;
         let width = if small { rect.width() - 96.0 } else { (rect.width() * 0.36).clamp(240.0, 460.0) };
         let (field, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
         self.surface.well(ui.painter(), field, 5);
@@ -774,13 +779,19 @@ impl App {
         }
 
         if !small {
-            self.filter_buttons(ui);
+            ui.add_space(4.0);
+            self.filter_buttons(ui, 32.0);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), "Settings", false, LAMP, icons::sliders);
-            let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).gap(6.0).show(|ui| self.settings_popup(ui));
-            self.genie.pop(&mut self.motion, &r, shown);
             let compact = ui.ctx().content_rect().width() < settings::WIDE;
+            let popup = crate::correct::popup(&r, 292.0);
+            // The small window can be shorter than the settings, which then scroll.
+            let room = (ui.ctx().content_rect().bottom() - r.rect.bottom() - 24.0).max(120.0);
+            let shown = if compact { popup } else { popup.align(egui::RectAlign::BOTTOM_END) }.show(|ui| {
+                egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| self.settings_menu(ui));
+            });
+            self.genie.pop(&mut self.motion, &r, shown);
             let name = if compact { "Full window" } else { "Small window" };
             if widgets::icon_button(ui, &mut self.motion, vec2(36.0, 32.0), name, false, LAMP, if compact { icons::grow } else { icons::shrink }).clicked() {
                 self.settings.compact = !compact;
@@ -793,40 +804,49 @@ impl App {
         });
     }
 
-    fn filter_buttons(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
+    /// Lower ones, for the small window, also say less.
+    fn filter_buttons(&mut self, ui: &mut Ui, height: f32) {
+        let small = height < 32.0;
         let notation = self.settings.notation;
         let label = match self.filter.key {
+            Some(k) if small => k.show(notation),
             Some(k) if self.filter.neighbours => format!("Mixes with {}", k.show(notation)),
             Some(k) => format!("Key {}", k.show(notation)),
             None => "Key".into(),
         };
         let wide = |s: &str| 28.0 + s.chars().count() as f32 * 6.7;
-        let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(64.0), 32.0), &label, self.filter.key.is_some(), LAMP);
-        let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
+        let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(if small { 54.0 } else { 64.0 }), height), &label, self.filter.key.is_some(), LAMP);
+        let wheel = (crate::correct::room(&r) - 46.0).clamp(180.0, 268.0);
+        let shown = crate::correct::popup(&r, wheel.max(236.0)).show(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            if let Some(k) = widgets::key_wheel(ui, &mut self.motion, 268.0, self.filter.key, self.filter.neighbours, true, notation) {
+            if let Some(k) = widgets::key_wheel(ui, &mut self.motion, wheel, self.filter.key, self.filter.neighbours, true, notation) {
                 self.filter.key = (self.filter.key != Some(k)).then_some(k);
                 self.dirty = true;
             }
-            if deck::switch(ui, &mut self.motion, 268.0, &mut self.filter.neighbours, "Include keys that mix well").changed() {
+            if deck::switch(ui, &mut self.motion, wheel.max(236.0), &mut self.filter.neighbours, "Include keys that mix well").changed() {
                 self.dirty = true;
             }
         });
         self.genie.pop(&mut self.motion, &r, shown);
 
         let label = match self.filter.tempo {
+            Some((a, b)) if small && a.round() == b.round() => format!("{a:.0}"),
+            Some((a, b)) if small => format!("{a:.0}–{b:.0}"),
             Some((a, b)) if a == b => format!("{a} BPM"),
             Some((a, b)) => format!("{a} to {b} BPM"),
             None => "Tempo".into(),
         };
-        let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(72.0), 32.0), &label, self.filter.tempo.is_some(), LAMP);
-        let shown = egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| self.tempo_menu(ui));
+        let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(if small { 64.0 } else { 72.0 }), height), &label, self.filter.tempo.is_some(), LAMP);
+        let shown = crate::correct::popup(&r, 236.0).show(|ui| self.tempo_menu(ui));
         self.genie.pop(&mut self.motion, &r, shown);
 
         if self.filter.narrows() || self.like.is_some() {
-            let r = widgets::lamp_button(ui, &mut self.motion, vec2(74.0, 32.0), "Show all", false, LAMP).on_hover_text("Clear every filter (Esc)");
-            if r.clicked() {
+            let r = if small {
+                widgets::icon_button(ui, &mut self.motion, vec2(30.0, height), "Show all", false, LAMP, icons::cross)
+            } else {
+                widgets::lamp_button(ui, &mut self.motion, vec2(74.0, height), "Show all", false, LAMP)
+            };
+            if r.on_hover_text("Clear every filter (Esc)").clicked() {
                 self.clear_filters();
             }
         }
@@ -865,13 +885,6 @@ impl App {
         if deck::switch(ui, &mut self.motion, 236.0, &mut self.filter.octaves, "Include half and double time").changed() {
             self.dirty = true;
         }
-    }
-
-    /// The small window can be shorter than the settings.
-    fn settings_popup(&mut self, ui: &mut Ui) {
-        let room = ui.ctx().content_rect().bottom() - ui.max_rect().top() - 12.0;
-        let room = room.max(120.0);
-        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| self.settings_menu(ui));
     }
 
     fn settings_menu(&mut self, ui: &mut Ui) {
@@ -1137,11 +1150,36 @@ impl App {
         } else {
             format!("{} of {} sounds", grouped(self.rows.len()), grouped(total))
         };
-        let text = if self.settings.checking && self.message.is_none() && total > 0 { format!("{text}, not saved") } else { text };
-        ui.label(RichText::new(text).color(if self.message.is_some() { LAMP } else { QUIET }).size(12.5));
+        let small = ui.ctx().content_rect().width() < settings::WIDE;
+        let text = if self.settings.checking && self.message.is_none() && total > 0 && !small { format!("{text}, not saved") } else { text };
+        let ink = if self.message.is_some() { LAMP } else { QUIET };
+        if small {
+            let actions = |ui: &mut Ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.foot_actions(ui, done < total);
+                self.progress(ui, done, total, true);
+                // What is left of the row is for words.
+                let rest = ui.available_rect_before_wrap();
+                let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), body(12.5), ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(rest.width() - 4.0);
+                let g = ui.painter().layout_job(job);
+                let cut = g.elided;
+                ui.painter().galley(pos2(rect.left(), rest.center().y - g.size().y / 2.0), g, ink);
+                if cut {
+                    ui.interact(rest, egui::Id::unique("foot words"), Sense::hover()).on_hover_text(text);
+                }
+            };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+            return;
+        }
+        ui.label(RichText::new(text).color(ink).size(12.5));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.progress(ui, done, total, false));
+    }
+
+    fn progress(&mut self, ui: &mut Ui, done: usize, total: usize, small: bool) {
         let show = self.motion.to("progress", (done < total) as u8 as f32, SMOOTH).clamp(0.0, 1.0);
         if show > 0.02 {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.scope(|ui| {
                 ui.set_opacity(show);
                 let draw = if self.paused { icons::play } else { icons::pause };
                 let name = if self.paused { "Resume listening" } else { "Pause listening" };
@@ -1153,13 +1191,13 @@ impl App {
                     self.paused = !self.paused;
                     self.lib.set_paused(self.paused);
                 }
-                let (bar, _) = ui.allocate_exact_size(vec2(if rect.width() < 600.0 { 70.0 } else { 180.0 }, 7.0), Sense::hover());
+                let (bar, _) = ui.allocate_exact_size(vec2(if small { 56.0 } else { 180.0 }, 7.0), Sense::hover());
                 self.surface.well(ui.painter(), bar, 3);
                 let part = self.motion.to("progress bar", done as f32 / total.max(1) as f32, SMOOTH).clamp(0.0, 1.0);
                 let fill = Rect::from_min_size(bar.min + vec2(1.5, 1.5), vec2((bar.width() - 3.0) * part, 4.0));
                 ui.painter().rect_filled(fill, 2, if self.paused { FAINT } else { LAMP });
                 let left = total - done;
-                ui.label(RichText::new(if self.paused { format!("Paused, {} to go", grouped(left)) } else { format!("Listening, {} to go", grouped(left)) }).color(QUIET).size(12.5));
+                ui.label(RichText::new(if small { format!("{} to go", grouped(left)) } else if self.paused { format!("Paused, {} to go", grouped(left)) } else { format!("Listening, {} to go", grouped(left)) }).color(QUIET).size(12.5));
             });
         }
     }
@@ -1335,9 +1373,10 @@ impl eframe::App for App {
         self.surface.plate(ui.painter(), full);
         let area = full.shrink2(vec2(GAP, 0.0));
         let top = Rect::from_min_size(area.min, vec2(area.width(), TOP));
-        let foot = Rect::from_min_max(pos2(area.left(), area.bottom() - FOOT), area.max);
-        let mid = Rect::from_min_max(pos2(area.left(), top.bottom()), pos2(area.right(), foot.top()));
         let wide = full.width() >= settings::WIDE;
+        // Buttons in the foot of the small window stay off its edge.
+        let foot = Rect::from_min_size(pos2(area.left(), area.bottom() - if wide { FOOT } else { FOOT + 6.0 }), vec2(area.width(), FOOT));
+        let mid = Rect::from_min_max(pos2(area.left(), top.bottom()), pos2(area.right(), foot.top()));
         let list = if wide {
             let side = Rect::from_min_size(mid.min, vec2(SIDE, mid.height()));
             let strip = Rect::from_min_max(pos2(mid.right() - STRIP, full.top() + GAP), mid.max);
@@ -1347,11 +1386,20 @@ impl eframe::App for App {
             self.strip(ui, strip, frame);
             list
         } else {
-            let bar = Rect::from_min_max(pos2(mid.left(), mid.bottom() - BAR), mid.max);
+            let bar = Rect::from_min_max(pos2(mid.left(), mid.bottom() - if full.height() >= TALL { TALL_BAR } else { BAR }), mid.max);
             self.top_bar(ui, top);
             self.small_strip(ui, bar, frame);
-            let mut tabs = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(mid.min, vec2(mid.width(), 30.0))));
-            self.tabs(&mut tabs, mid.width());
+            let row = Rect::from_min_size(mid.min, vec2(mid.width(), 30.0));
+            let narrow = top.width() < NARROW;
+            // The filters keep the same place whether or not one is set.
+            let width = if narrow { (mid.width() - 212.0).max(164.0) } else { mid.width() };
+            self.tabs(&mut ui.new_child(UiBuilder::new().max_rect(row)), width);
+            if narrow {
+                let rest = Rect::from_min_max(pos2(row.left() + width + 10.0, row.top()), row.max);
+                let mut filters = ui.new_child(UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Min)));
+                filters.spacing_mut().item_spacing.x = 6.0;
+                self.filter_buttons(&mut filters, 30.0);
+            }
             Rect::from_min_max(mid.min + vec2(0.0, 38.0), pos2(mid.right(), bar.top() - 8.0))
         };
         self.surface.well(ui.painter(), list, 6);
