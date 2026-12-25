@@ -102,15 +102,60 @@
     wake();
   }
 
+  // Ten switches in two and a half seconds is more than the machine can take.
+  const JAM = ["PAPER JAM", "you", "slow down!!", "Percussive maintenance"];
+  let jam = 0, spew = 0, rattle = 0, switches = [], spun = [0, 0, 0, 0];
+  function strain() {
+    const now = performance.now();
+    switches = [...switches.filter((t) => now - t < 2500), now];
+    if (switches.length < 10 || still.matches) return;
+    switches = [];
+    jam = 3.4;
+    spew = 0;
+    toss();
+    printCard(JAM);
+    $("key").textContent = "JAM";
+    $("cam").textContent = "paper";
+    $("kind").textContent = "Help";
+    burst();
+  }
+  function jammed() {
+    jam -= dt;
+    // It coughs the paper back out.
+    for (spew += dt * (jam > 0.7 ? 13 : 0); spew >= 1; spew--) cough();
+    if ((rattle -= dt) <= 0) {
+      rattle = 0.09;
+      spun = spun.map(() => Math.floor(Math.random() * 10));
+    }
+    const shake = 3 * clamp(jam / 0.6);
+    box.style.transform = `translate(${(Math.random() - 0.5) * shake}px, ${(Math.random() - 0.5) * shake}px)`;
+    if (jam > 0) return;
+    jam = 0;
+    box.style.transform = "";
+    show(at);
+  }
+  function cough() {
+    const sheet = printed;
+    toss();
+    printed = sheet;
+    const b = balls.at(-1), a = -Math.PI / 2 + (Math.random() - 0.65) * 1.5, force = 1100 + 900 * Math.random();
+    b.time = 1;
+    b.x = b.left + b.w * (0.15 + 0.7 * Math.random());
+    b.y = b.from;
+    b.turn = Math.random() * TAU;
+    letGo(b, Math.cos(a) * force, Math.sin(a) * force);
+  }
+
   function draw() {
-    const t = tracks[at], live = playing && seen;
+    const t = tracks[at], live = (playing || jam > 0) && seen;
     const part = time / t.length, percent = Math.round(part * 100);
     if (+$("wave").getAttribute("aria-valuenow") !== percent) $("wave").setAttribute("aria-valuenow", percent);
 
     const vu = level();
-    const x = to("needle", !live ? -0.045 : still.matches ? 0.6 : Math.min(10 ** ((vu - 3) / 20), 1.03), NEEDLE, -0.045);
-    $("hand").setAttribute("transform", `rotate(${(clamp(x, -0.06, 1.06) - 0.5) * 89.4} 152 156.5)`);
-    const bulb = clamp(to("bulb", live ? 1 : 0, [9, 1], 0));
+    const x = to("needle", !live ? -0.045 : jam ? 1.03 : still.matches ? 0.6 : Math.min(10 ** ((vu - 3) / 20), 1.03), NEEDLE, -0.045);
+    // Jammed, it beats against the end stop.
+    $("hand").setAttribute("transform", `rotate(${(clamp(jam ? x + Math.random() * 0.03 : x, -0.06, 1.06) - 0.5) * 89.4} 152 156.5)`);
+    const bulb = clamp(to("bulb", live ? (jam ? 0.75 + 0.25 * Math.sin(jam * 12) : 1) : 0, [9, 1], 0));
     $("paper").style.fill = rgb(mix(PAPER.map((c) => c / 2), PAPER, 0.25 + 0.75 * bulb));
     $("glow").style.opacity = bulb;
 
@@ -121,12 +166,13 @@
     const grown = to("wave", 1, [14, 0.78], 0);
     bars.forEach((bar, i) => {
       const up = clamp(grown * 1.7 - i / bars.length * 0.7, 0, 1.08);
-      bar.style.transform = `scaleY(${Math.max(Math.sqrt(t.peaks[i] / 100), 0.03) * up})`;
+      const shiver = jam ? 0.6 + 0.4 * Math.sin(i * 0.9 + jam * 34) : 1;
+      bar.style.transform = `scaleY(${shiver * Math.max(Math.sqrt(t.peaks[i] / 100), 0.03) * up})`;
       bar.className = i / bars.length < part ? "done" : "";
     });
     head.style.left = `calc(10px + (100% - 20px) * ${part})`;
 
-    const angle = to("knob", turn, FLYING), lit = clamp(to("colour", t.cam ? 1 : 0, SMOOTH));
+    const angle = to("knob", turn + (jam ? 1.2 * Math.sin(jam * 21) : 0), FLYING), lit = clamp(to("colour", t.cam ? 1 : 0, SMOOTH));
     $("cap").style.fill = rgb(mix(CAP, color, lit));
     $("knob").setAttribute("transform", `rotate(${angle * 30} 50 50)`);
     ticks.forEach((tick, h) => {
@@ -134,7 +180,7 @@
       tick.style.stroke = rgb(mix([150, 152, 150], LAMP, (1 - Math.min(off, 1)) * lit));
     });
 
-    const digits = String(t.bpm).padStart(3, " ") + "0";
+    const digits = jam ? spun.join("") : String(t.bpm).padStart(3, " ") + "0";
     wheels.forEach((w, i) => { w.style.transform = `translateY(${-38 * (to("digit" + i, digits[i] === " " ? -1 : +digits[i], [15 - i, 0.74], -1) + 1)}px)`; });
 
     drawRecord(live && !still.matches, live || time > 0.001 ? part : null);
@@ -155,7 +201,7 @@
   let platter = 0;
   function drawRecord(spinning, part) {
     const c = sharp($("record"), 76, 60), r = 25, m = [29, 32];
-    platter = (platter + to("platter", spinning ? 3.49 : 0, [7, 1], 0) * dt) % TAU;
+    platter = (platter + to("platter", spinning ? (jam ? -26 : 3.49) : 0, [7, 1], 0) * dt) % TAU;
     const dot = (x, y, r, fill) => { c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = fill; c.fill(); };
     const line = (a, b, width, stroke) => { c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.lineWidth = width; c.strokeStyle = stroke; c.stroke(); };
     c.clearRect(0, 0, 76, 60);
@@ -517,7 +563,10 @@
     dt = clamp((now - last) / 1000, 0, 0.05);
     last = now;
     moving = false;
-    if (seen && playing) {
+    if (jam) {
+      jammed();
+      moving = true;
+    } else if (seen && playing) {
       time += dt;
       if (time >= tracks[at].length) show((at + 1) % tracks.length);
       moving = true;
@@ -531,9 +580,11 @@
   $("bin").addEventListener("click", burst);
   $("bin").addEventListener("pointerenter", () => { knock(0.9, 0); wake(); });
   rows.forEach((row, i) => row.addEventListener("click", () => {
+    if (jam) return cough();
     if (i === at) return play(!playing);
     show(i);
     play(true);
+    strain();
   }));
 
   function play(on) {
