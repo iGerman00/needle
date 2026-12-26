@@ -5,10 +5,13 @@
 //! Both looks stay alive meanwhile. egui lays every frame out twice, first in the old
 //! look and then in the new one. The old one is painted first and copied on the graphics
 //! card, the new one goes over it, and the shader puts back what is left of the old.
+//!
+//! All that only happens in the part of the window where the two meet, as filling a large
+//! window several times a frame is more than a small graphics chip can do.
 
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{Color32, Context, LayerId, PaintCallback, Pos2, Rect, Stroke, Vec2, epaint::ClippedShape, vec2};
+use eframe::egui::{Color32, Context, LayerId, PaintCallback, Pos2, Rect, Shape, Stroke, Vec2, epaint::ClippedShape, vec2};
 use eframe::egui_glow::{CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext as _};
 
@@ -37,6 +40,60 @@ struct Fire {
     time: f32,
     /// This frame in the old look.
     under: Vec<ClippedShape>,
+    /// Something in this frame cannot be cut to a part of the window.
+    whole: bool,
+}
+
+impl Fire {
+    fn front(&self, window: Rect) -> f32 {
+        if self.paper { left(self.time) } else { front(self.time, reach(window, self.origin)) }
+    }
+
+    fn parts(&self, window: Rect, front: f32) -> Parts {
+        if self.whole { Parts { old: window, new: window, kept: window, edge: window } } else { Parts::of(self.paper, window, self.origin, front) }
+    }
+}
+
+/// Where in the window there is anything to do.
+#[derive(Clone, Copy)]
+struct Parts {
+    /// Where the old look can still be seen,
+    old: Rect,
+    /// and the new one already.
+    new: Rect,
+    /// What of the old one goes back over the new one,
+    kept: Rect,
+    /// together with the edge and its light or shadow.
+    edge: Rect,
+}
+
+impl Parts {
+    fn of(paper: bool, window: Rect, origin: Pos2, front: f32) -> Self {
+        if paper {
+            // As wide as in the shader's `level`, with the unevenness.
+            let (before, after) = (origin - window.min, window.max - origin);
+            let circle = before.min(after).min_elem().max(30.0) * 1.3;
+            let far = |room: f32| room.max(circle) * front * 1.06 + 2.0;
+            let sheet = Rect::from_min_max(origin - vec2(far(before.x), far(before.y)), origin + vec2(far(after.x), far(after.y)));
+            let kept = sheet.intersect(window);
+            Self { old: kept, new: window, kept, edge: sheet.expand(150.0).intersect(window) }
+        } else {
+            let square = |r: f32| Rect::from_center_size(origin, Vec2::splat(2.0 * r.max(0.0))).intersect(window);
+            // The fire strays up to 167 points and can be seen 75 further out.
+            let edge = square(front + 243.0);
+            // The heat pulls at what lies a little beyond.
+            Self { old: window, new: square(front + 168.0), kept: edge.expand(10.0).intersect(window), edge }
+        }
+    }
+}
+
+/// `part` of a screen of this `size` as left, bottom, width and height in pixels, counted
+/// from the bottom as screens are.
+pub fn pixels(part: Rect, scale: f32, size: [u32; 2]) -> [i32; 4] {
+    let whole = |v: f32, most: u32| (v as i32).clamp(0, most as i32);
+    let (left, right) = (whole((part.left() * scale).floor(), size[0]), whole((part.right() * scale).ceil(), size[0]));
+    let (top, bottom) = (whole((part.top() * scale).floor(), size[1]), whole((part.bottom() * scale).ceil(), size[1]));
+    [left, size[1] as i32 - bottom, (right - left).max(0), (bottom - top).max(0)]
 }
 
 struct Spark {
@@ -50,7 +107,7 @@ impl Burn {
     /// Do away with the look `old`, from `origin` outwards. While that is going on already
     /// it turns round by itself.
     pub fn light(&mut self, old: bool, origin: Pos2) {
-        self.fire.get_or_insert(Fire { paper: old, origin, time: 0.0, under: Vec::new() });
+        self.fire.get_or_insert(Fire { paper: old, origin, time: 0.0, under: Vec::new(), whole: false });
     }
 
     pub fn burning(&self) -> bool {
@@ -96,11 +153,26 @@ impl Burn {
                 ctx.request_discard("the other look");
                 return;
             }
-            let over = take(ctx);
+            let mut over = take(ctx);
+            let front = fire.front(window);
+            // What the other look covers for certain need not be drawn. Custom drawing may
+            // copy from the screen, though, and needs all of it.
+            fire.whole = fire.under.iter().chain(&over).any(|s| matches!(s.shape, Shape::Callback(_)));
+            let parts = fire.parts(window, front);
+            for (list, part) in [(&mut fire.under, parts.old), (&mut over, parts.new)] {
+                list.retain_mut(|s| {
+                    s.clip_rect = s.clip_rect.intersect(part);
+                    s.clip_rect.is_positive()
+                });
+            }
             let stove = self.stove.clone();
             let copy = PaintCallback {
                 rect: window,
-                callback: Arc::new(CallbackFn::new(move |info, painter| stove.lock().unwrap().old.take(painter.gl(), info.screen_size_px))),
+                callback: Arc::new(CallbackFn::new(move |info, painter| {
+                    let size = info.screen_size_px;
+                    let part = pixels(parts.kept.translate(-window.min.to_vec2()), info.pixels_per_point, size);
+                    stove.lock().unwrap().old.take(painter.gl(), size, part, [part[0], part[1]]);
+                })),
             };
             ctx.graphics_mut(|g| {
                 let list = g.entry(LayerId::background());
@@ -116,10 +188,11 @@ impl Burn {
         let p = ctx.debug_painter();
         if let Some(fire) = &self.fire {
             let (paper, origin, time, size) = (fire.paper, fire.origin - window.min, fire.time, window.size());
-            let reach = reach(window, fire.origin);
-            let front = if paper { left(time) } else { front(time, reach) };
+            let front = fire.front(window);
+            let part = fire.parts(window, front).edge;
             let stove = self.stove.clone();
-            p.add(PaintCallback {
+            // Laid out over the whole window, but only this part is filled in.
+            p.with_clip_rect(part).add(PaintCallback {
                 rect: window,
                 callback: Arc::new(CallbackFn::new(move |_, painter| stove.lock().unwrap().paint(painter.gl(), paper, size, origin, front, time))),
             });
@@ -198,26 +271,33 @@ impl Copy {
         self.0.map(|c| c.0)
     }
 
-    pub fn take(&mut self, gl: &glow::Context, size: [u32; 2]) {
+    /// Copy `part` of the screen, as from [`pixels`], to the place `to` in a picture of this
+    /// `size`.
+    pub fn take(&mut self, gl: &glow::Context, size: [u32; 2], part: [i32; 4], to: [i32; 2]) {
+        let [x, y, w, h] = part;
+        if w <= 0 || h <= 0 {
+            return;
+        }
         // SAFETY: egui's context is current, and the texture was made on it.
         unsafe {
             gl.active_texture(glow::TEXTURE0);
-            let (w, h) = (size[0] as i32, size[1] as i32);
-            if let Some((texture, _)) = self.0.filter(|o| o.1 == size) {
+            if self.0.is_none_or(|o| o.1 != size) {
+                if let Some((texture, _)) = self.0.take() {
+                    gl.delete_texture(texture);
+                }
+                let Ok(texture) = gl.create_texture() else { return };
                 gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
-                return;
+                for (what, how) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, what, how as i32);
+                }
+                // Four channels are what graphics cards really use, but the embedded kind
+                // refuses to copy one that the screen does not have.
+                let kind = if gl.version().is_embedded { glow::RGB } else { glow::RGBA };
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, kind as i32, size[0] as i32, size[1] as i32, 0, kind, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                self.0 = Some((texture, size));
             }
-            if let Some((texture, _)) = self.0.take() {
-                gl.delete_texture(texture);
-            }
-            let Ok(texture) = gl.create_texture() else { return };
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            for (what, how) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, what, how as i32);
-            }
-            gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGB, 0, 0, w, h, 0);
-            self.0 = Some((texture, size));
+            gl.bind_texture(glow::TEXTURE_2D, self.texture());
+            gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, to[0], to[1], x, y, w, h);
         }
     }
 }
@@ -353,8 +433,17 @@ float wobble(vec2 p) {
 void main() {
     vec2 p = uv * size;
     vec2 away = p - origin;
-    float d = length(away) + 64.0 * (wobble(p) - wobble(origin))
-        + 46.0 * (noise(p / 34.0) - 0.5) + 22.0 * (noise(p / 12.0 + 7.0) - 0.5) + 9.0 * (noise(p / 3.5) - 0.5);
+    float d = length(away) + 64.0 * (wobble(p) - wobble(origin));
+    // Most of the window is nowhere near the edge, which the rest strays from by 39 at most.
+    if (front - d < -118.0) {
+        OUT = vec4(was(p), 1.0);
+        return;
+    }
+    if (front - d > 260.0) {
+        OUT = vec4(0.0);
+        return;
+    }
+    d += 46.0 * (noise(p / 34.0) - 0.5) + 22.0 * (noise(p / 12.0 + 7.0) - 0.5) + 9.0 * (noise(p / 3.5) - 0.5);
     // How long ago the fire was here; negative where it is still to come.
     float burnt = front - d;
     float flicker = 0.55 + 0.75 * noise(vec2(p.x / 22.0, p.y / 30.0 + time * 7.0));
@@ -402,7 +491,21 @@ float level(vec2 p) {
 void main() {
     vec2 p = uv * size - origin;
     float l = level(p);
-    vec2 slope = vec2(level(p + vec2(1.5, 0.0)) - level(p - vec2(1.5, 0.0)), level(p + vec2(0.0, 1.5)) - level(p - vec2(0.0, 1.5))) / 3.0;
+    // Well inside or outside the roll, by a careful guess, there is nothing to work out.
+    vec2 sides = max(mix(origin, size - origin, step(0.0, p)), 1.0);
+    vec2 near = min(origin, size - origin);
+    float least = min(min(sides.x, sides.y), max(min(near.x, near.y), 30.0) * 1.3);
+    float most = 4.0 + 0.9 * sqrt((1.0 - front) * length(p) / max(l, 1e-5));
+    float deep = (front - l) * least * 0.5;
+    if (deep > 2.0 * most + 29.0 + 6.0 * (2.0 + 0.4 * most)) {
+        OUT = vec4(was(p + origin), 1.0);
+        return;
+    }
+    if (deep < -6.0 * (3.0 + 0.55 * most)) {
+        OUT = vec4(0.0);
+        return;
+    }
+    vec2 slope = vec2(level(p + vec2(1.0, 0.0)), level(p + vec2(0.0, 1.0))) - l;
     float steep = max(length(slope), 1e-4);
     vec2 away = slope / steep;
     float room = 1.0 / steep;
@@ -411,6 +514,11 @@ void main() {
     float rolled = (1.0 - front) * room;
     float thick = min(min(rolled * 0.3, 4.0 + 0.62 * sqrt(rolled)), front * room * 0.5);
     float begun = smoothstep(0.0, 8.0, thick);
+    // The same, now that it is known.
+    if (s > 2.0 * thick + 29.0 + 6.0 * (2.0 + 0.4 * thick)) {
+        OUT = vec4(was(p + origin), 1.0);
+        return;
+    }
     if (s < 0.0) {
         OUT = vec4(0.0, 0.0, 0.0, 0.6 * exp(s / (3.0 + thick * 0.55)) * begun);
         return;
@@ -465,6 +573,19 @@ mod tests {
         }
         assert_eq!(left(0.0), 1.0);
         assert!(left(ROLLS).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_the_part_that_changes_is_drawn() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1240.0, 800.0));
+        let origin = pos2(1000.0, 400.0);
+        // It starts small and ends with everything new.
+        assert!(Parts::of(false, window, origin, -20.0).edge.area() < window.area() / 4.0);
+        assert_eq!(Parts::of(false, window, origin, front(BURNS, reach(window, origin))).new, window);
+        // The sheet starts whole and goes to the switch.
+        assert_eq!(Parts::of(true, window, origin, 1.0).kept, window);
+        assert!(Parts::of(true, window, origin, 0.0).kept.width() < 5.0);
+        assert_eq!(pixels(Rect::from_min_max(pos2(10.0, 20.0), pos2(30.2, 60.0)), 2.0, [100, 200]), [20, 80, 41, 80]);
     }
 
     #[test]

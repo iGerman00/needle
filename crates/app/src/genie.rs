@@ -21,17 +21,26 @@ const FOCUS: Feel = Feel(22.5, 1.0);
 pub struct Genie {
     out: Vec<Popup>,
     haze: Haze,
+    /// One look is giving way to the other, and every frame is laid out in both.
+    pub changing: bool,
 }
 
 struct Popup {
     owner: Id,
+    /// In the metal look and in the flat one, as both can be on show.
+    looks: [Option<Look>; 2],
+    /// Goes through the funnel, and stays with that until it has arrived.
+    pours: bool,
+    seen: u64,
+}
+
+struct Look {
     funnel: Funnel,
     rect: Rect,
     /// Kept as last drawn, since closing leaves nothing to draw from.
     shapes: Vec<ClippedShape>,
     /// The same as triangles, made once when it starts to close.
     sheet: Option<Vec<Mesh>>,
-    seen: u64,
 }
 
 impl Genie {
@@ -40,7 +49,11 @@ impl Genie {
         let ctx = &button.ctx;
         let key = ("genie", button.id);
         let now = ctx.cumulative_frame_nr();
-        let feel = if flat() { FOCUS } else { POUR };
+        let look = flat() as usize;
+        // Coming into focus is only for the flat look on its own. Two looks at once have to
+        // move as one.
+        let pours = self.changing || !flat();
+        let feel = |pours| if pours { POUR } else { FOCUS };
         if flat() {
             self.haze.warm(ctx);
         }
@@ -52,20 +65,23 @@ impl Genie {
             let shapes: Vec<ClippedShape> = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
             // With its shadow, which has to go down the funnel too.
             let seen: Rect = shapes.iter().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).fold(shown.response.rect, Rect::union);
-            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, seen, button.rect), rect: shown.response.rect, shapes, sheet: None, seen: now };
+            let drawn = Look { funnel: Funnel::new(shown.response.rect, seen, button.rect), rect: shown.response.rect, shapes, sheet: None };
             let i = known.unwrap_or_else(|| {
                 m.forget(key);
-                self.out.len()
+                self.out.push(Popup { owner: button.id, looks: [None, None], pours, seen: now });
+                self.out.len() - 1
             });
-            if i < self.out.len() { self.out[i] = popup } else { self.out.push(popup) }
-            let out = m.from(key, 0.0, 1.0, feel);
-            // The end of the spring is too slow to see.
-            if out < 0.996 {
-                let popup = &self.out[i];
-                let changed = if flat() {
-                    self.haze.over(ctx, popup.rect, button.rect.center(), &popup.shapes, out)
+            let popup = &mut self.out[i];
+            popup.seen = now;
+            popup.pours |= pours;
+            let out = m.from(key, 0.0, 1.0, feel(popup.pours));
+            // The end of the spring is too slow to see. Text that is not quite in place is softer,
+            // though, so in the flat look it has to get closer before the real popup takes over.
+            if out < if popup.pours { 0.996 } else { 0.9995 } {
+                let changed = if !popup.pours {
+                    self.haze.over(ctx, button.id, drawn.rect, button.rect.center(), &drawn.shapes, out)
                 } else {
-                    let bent = popup.funnel.bend(popup.funnel.cut(ctx, &popup.shapes), 1.0 - out);
+                    let bent = drawn.funnel.bend(drawn.funnel.cut(ctx, &drawn.shapes), 1.0 - out);
                     bent.map(|shape| (Rect::EVERYTHING, shape)).collect()
                 };
                 ctx.graphics_mut(|g| {
@@ -77,9 +93,13 @@ impl Genie {
                         list.add(clip, shape);
                     }
                 });
+            } else {
+                popup.pours = pours;
             }
+            popup.looks[look] = Some(drawn);
         } else if let Some(i) = known {
-            let out = m.to(key, 0.0, feel);
+            self.out[i].pours |= pours;
+            let out = m.to(key, 0.0, feel(self.out[i].pours));
             if out < 0.015 {
                 self.out.remove(i);
                 ctx.request_repaint();
@@ -87,17 +107,18 @@ impl Genie {
             }
             let popup = &mut self.out[i];
             popup.seen = now;
+            let Some(drawn) = &mut popup.looks[look] else { return };
             let layer = LayerId::new(Order::Foreground, Id::unique(key));
-            if flat() {
-                let hazy = self.haze.over(ctx, popup.rect, button.rect.center(), &popup.shapes, out);
+            if !popup.pours {
+                let hazy = self.haze.over(ctx, button.id, drawn.rect, button.rect.center(), &drawn.shapes, out);
                 let p = ctx.layer_painter(layer);
                 for (clip, shape) in hazy {
                     p.with_clip_rect(clip).add(shape);
                 }
                 return;
             }
-            let sheet = popup.sheet.get_or_insert_with(|| popup.funnel.cut(ctx, &popup.shapes)).clone();
-            ctx.layer_painter(layer).extend(popup.funnel.bend(sheet, 1.0 - out));
+            let sheet = drawn.sheet.get_or_insert_with(|| drawn.funnel.cut(ctx, &drawn.shapes)).clone();
+            ctx.layer_painter(layer).extend(drawn.funnel.bend(sheet, 1.0 - out));
         }
     }
 }

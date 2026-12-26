@@ -1532,6 +1532,7 @@ impl eframe::App for App {
         let second = ctx.current_pass_index() > 0;
         self.motion.begin(if second { 0.0 } else { ctx.input(|i| i.stable_dt) });
         let look = self.burn.look(self.settings.boring, second, self.motion.dt());
+        self.genie.changing = self.burn.burning();
         if look != flat() {
             Surface::dress(ctx, look);
             ui.set_style(ctx.global_style());
