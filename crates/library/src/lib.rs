@@ -1,11 +1,12 @@
 //! Keeps large folders analysed without getting in anyone's way: low-priority
 //! workers, results cached by path, size and modification time.
 //!
-//! Audio files are only ever opened for reading.
+//! Audio files are only ever opened for reading. Their names change only in [`rename`].
 
 pub mod export;
 mod fixes;
 mod removed;
+pub mod rename;
 mod store;
 mod workers;
 
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
-use needle_core::{Analysis, Fix, decode};
+use needle_core::{Analysis, Fix, NameHint, decode};
 
 pub use store::{Record, Store};
 use workers::{Job, Pool};
@@ -82,6 +83,8 @@ pub struct Library {
     store: Option<store::Writer>,
     fixes: fixes::Fixes,
     removed: removed::Removed,
+    /// Names files had before, which a scan under way may still report.
+    left: HashSet<PathBuf>,
     pool: Pool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -93,6 +96,15 @@ pub struct Library {
 
 fn cache_key(path: &Path) -> Vec<u8> {
     path.as_os_str().as_encoded_bytes().to_vec()
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn haystack(path: &Path, root: &Path) -> String {
+    let from = root.parent().unwrap_or(root);
+    path.strip_prefix(from).unwrap_or(path).to_string_lossy().to_lowercase()
 }
 
 impl Library {
@@ -120,6 +132,7 @@ impl Library {
             store: None,
             fixes: fixes::Fixes::default(),
             removed: removed::Removed::default(),
+            left: HashSet::new(),
             pool: Pool::new(threads, tx.clone(), wake.clone()),
             tx: tx.clone(),
             rx,
@@ -278,6 +291,46 @@ impl Library {
         self.removed.within(folder)
     }
 
+    /// Keep track of files that were renamed, with their results and corrections. Entry
+    /// numbers stay.
+    pub fn follow(&mut self, moves: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+        let mut waiting = false;
+        for (from, to) in moves {
+            self.left.insert(from.clone());
+            self.left.remove(to);
+            let Some(id) = self.index.remove(from) else { continue };
+            self.index.insert(to.clone(), id);
+            let e = &mut self.entries[id];
+            self.fixes.follow(from, to, e.size);
+            self.removed.forget(to);
+            e.path = to.clone();
+            e.name = name_of(to);
+            if let Some(Some(r)) = self.roots.get_mut(e.root) {
+                if e.single {
+                    r.path = to.clone();
+                }
+                e.haystack = haystack(to, &r.path);
+            }
+            match &mut e.status {
+                Status::Ready(a) => {
+                    // What the name says may have changed along with it.
+                    Arc::make_mut(a).hint = NameHint::from_path(to);
+                    let record = Record { version: ENGINE_VERSION, size: e.size, modified: e.modified, result: Ok((**a).clone()) };
+                    if let Some(w) = &self.store {
+                        w.put(cache_key(to), record);
+                    }
+                }
+                Status::Waiting => waiting = true,
+                Status::Failed(_) => {}
+            }
+        }
+        if waiting {
+            self.queue_again();
+        }
+        self.fixes.save()?;
+        self.removed.save()
+    }
+
     /// Let removed sounds back in: this file, or all in this folder. They appear when
     /// the folder is next scanned. Returns how many there were.
     pub fn bring_back(&mut self, path: &Path) -> std::io::Result<usize> {
@@ -289,7 +342,6 @@ impl Library {
     }
 
     fn drop_entries(&mut self, drop: impl Fn(&Entry) -> bool) {
-        self.pool.clear();
         let (out, kept) = std::mem::take(&mut self.entries).into_iter().partition(|e| drop(e));
         self.entries = kept;
         // Remembered, so that adding these again needs no second analysis.
@@ -303,6 +355,11 @@ impl Library {
         }
         self.index = self.entries.iter().enumerate().map(|(i, e)| (e.path.clone(), i)).collect();
         self.done = self.entries.iter().filter(|e| !matches!(e.status, Status::Waiting)).count();
+        self.queue_again();
+    }
+
+    fn queue_again(&self) {
+        self.pool.clear();
         // Ids moved, so what was queued is queued again. Answers still on their way are
         // recognised by their path.
         let jobs = self.entries.iter().enumerate().filter(|(_, e)| matches!(e.status, Status::Waiting)).map(|(i, e)| Job::new(i, e)).collect();
@@ -390,7 +447,7 @@ impl Library {
         let base = r.path.clone();
         let mut jobs = Vec::new();
         for f in files {
-            if f.path != base && self.removed.has(&f.path) {
+            if f.path != base && self.removed.has(&f.path) || self.left.contains(&f.path) && !f.path.exists() {
                 continue;
             }
             let cached = self.cache.as_mut().and_then(|c| c.remove(&cache_key(&f.path)));
@@ -418,9 +475,8 @@ impl Library {
                     i
                 }
                 None => {
-                    let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let from = base.parent().unwrap_or(&base);
-                    let haystack = f.path.strip_prefix(from).unwrap_or(&f.path).to_string_lossy().to_lowercase();
+                    let name = name_of(&f.path);
+                    let haystack = haystack(&f.path, &base);
                     self.index.insert(f.path.clone(), self.entries.len());
                     let single = f.path == base;
                     self.entries.push(Entry { path: f.path, name, haystack, root, single, size: f.size, modified: f.modified, status });

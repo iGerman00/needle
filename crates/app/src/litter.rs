@@ -39,6 +39,8 @@ struct Card {
     path: PathBuf,
     shapes: Vec<ClippedShape>,
     rect: Rect,
+    /// What the panel shows. Short windows cut the card off.
+    view: Rect,
     /// Held on to, or the picture would be gone before the paper is.
     cover: Option<TextureHandle>,
     out: f32,
@@ -53,6 +55,8 @@ struct Ball {
     patches: Vec<Vec<(TextureId, Mesh)>>,
     _cover: Option<TextureHandle>,
     rect: Rect,
+    /// Where it is still behind the edges of the panel, until it has come clear of them.
+    behind: Option<Rect>,
     /// Corners in the crumpled ball, around its middle.
     folded: Vec<Point>,
     chance: Vec<f32>,
@@ -67,18 +71,20 @@ struct Ball {
 
 impl Litter {
     /// Remember the card just drawn, throwing away the one it replaces.
-    pub fn keep(&mut self, p: &Painter, from: ShapeIdx, path: &Path, rect: Rect, cover: Option<TextureHandle>, out: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn keep(&mut self, p: &Painter, from: ShapeIdx, path: &Path, rect: Rect, view: Rect, cover: Option<TextureHandle>, out: f32) {
         if self.last.as_ref().is_some_and(|c| c.path != path) {
             self.toss(p.ctx());
         }
         let shapes = p.ctx().graphics(|g| g.get(p.layer_id()).map(|l| l.all_entries().skip(from.0).cloned().collect())).unwrap_or_default();
-        self.last = Some(Card { path: path.into(), shapes, rect, cover, out, fresh: true });
+        self.last = Some(Card { path: path.into(), shapes, rect, view, cover, out, fresh: true });
     }
 
     fn toss(&mut self, ctx: &egui::Context) {
-        // One that had barely come out is not worth tearing.
+        // One that had barely come out, or is scrolled away, is not worth tearing.
         if let Some(card) = self.last.take()
             && card.out > 0.6
+            && card.rect.intersect(card.view).height() > 12.0
             && self.balls.len() < MOST
         {
             self.count += 1;
@@ -107,7 +113,8 @@ impl Litter {
         let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("litter")));
         self.balls.retain_mut(|b| {
             b.fall(m.dt(), window);
-            b.draw(&p);
+            let room = b.room(window);
+            b.draw(&p.with_clip_rect(room));
             b.at.y - 3.0 * b.radius < window.bottom()
         });
         ctx.request_repaint();
@@ -188,21 +195,40 @@ impl Ball {
             })
             .collect();
         let throw = chance(seed, 9001);
+        let at = rect.center() + vec2(-6.0, 26.0);
+        // From below the edge it takes a harder throw to get out.
+        let rise = (at.y + 2.2 * radius - card.view.bottom()).max(0.0);
+        let up = (780.0 + 160.0 * (1.0 - throw)).max((2.0 * GRAVITY * rise).sqrt());
         Self {
             size,
             patches,
             _cover: card.cover,
             rect,
+            behind: Some(card.view),
             folded,
             chance: chances,
             radius,
             time: 0.0,
-            at: rect.center() + vec2(-6.0, 26.0),
-            speed: vec2(-330.0 - 220.0 * throw, -780.0 - 160.0 * (1.0 - throw)),
+            at,
+            speed: vec2(-330.0 - 220.0 * throw, -up),
             turn: 0.0,
             spin: -7.0 - 5.0 * throw,
             bounces: 0,
         }
+    }
+
+    /// What of the window it is drawn in. The edge that cut the card off still does when
+    /// it is torn, until the ball has passed it and is in front of everything.
+    fn room(&mut self, window: Rect) -> Rect {
+        if let Some(view) = self.behind {
+            // With its shadow.
+            let clear = Rect::from_min_max(pos2(self.at.x, self.at.y - self.radius), pos2(self.at.x, self.at.y + self.radius * 1.25 + 9.0));
+            let all = if self.time < CRUMPLE_FROM + CRUMPLE_FOR { self.rect.union(clear) } else { clear };
+            if all.top() >= view.top() && all.bottom() <= view.bottom() || self.time > 1.2 {
+                self.behind = None;
+            }
+        }
+        self.behind.map_or(window, |v| Rect::from_x_y_ranges(window.x_range(), v.y_range()))
     }
 
     fn fall(&mut self, dt: f32, window: Rect) {
@@ -355,7 +381,7 @@ mod tests {
         let ctx = egui::Context::default();
         // Fonts load with the first frame.
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
-        Ball::new(&ctx, Card { path: PathBuf::new(), shapes: Vec::new(), rect, cover: None, out: 1.0, fresh: false }, 1)
+        Ball::new(&ctx, Card { path: PathBuf::new(), shapes: Vec::new(), rect, view: Rect::EVERYTHING, cover: None, out: 1.0, fresh: false }, 1)
     }
 
     #[test]
@@ -380,7 +406,7 @@ mod tests {
         let mut litter = Litter::default();
         let lay = |litter: &mut Litter| {
             let rect = Rect::from_min_size(pos2(900.0, 500.0), vec2(290.0, 150.0));
-            litter.last = Some(Card { path: "a".into(), shapes: Vec::new(), rect, cover: None, out: 1.0, fresh: true });
+            litter.last = Some(Card { path: "a".into(), shapes: Vec::new(), rect, view: Rect::EVERYTHING, cover: None, out: 1.0, fresh: true });
         };
         // Metal first, then black, as when it burns; then the other way round.
         for _ in 0..3 {
@@ -401,6 +427,32 @@ mod tests {
         litter.tend(&ctx, &m, true, true);
         litter.tend(&ctx, &m, true, true);
         assert_eq!(litter.balls.len(), 1);
+    }
+
+    #[test]
+    fn a_card_cut_off_by_the_window_stays_cut_until_it_is_clear() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1240.0, 620.0));
+        let view = Rect::from_min_max(pos2(900.0, 130.0), pos2(1200.0, 608.0));
+        for top in [400.0, 480.0, 560.0, 590.0] {
+            let rect = Rect::from_min_size(pos2(900.0, top), vec2(290.0, 190.0));
+            let mut b = Ball::new(&ctx, Card { path: PathBuf::new(), shapes: Vec::new(), rect, view, cover: None, out: 1.0, fresh: false }, 1);
+            let mut freed = None;
+            for _ in 0..240 {
+                b.fall(1.0 / 60.0, window);
+                let low = (0..b.folded.len()).map(|i| b.corner(i)[1]).fold(f32::MIN, f32::max);
+                if b.room(window) != window {
+                    assert!(freed.is_none());
+                    assert_eq!(b.room(window).bottom(), view.bottom());
+                } else if freed.is_none() {
+                    assert!(low <= view.bottom(), "{top}: {low} at {}", b.time);
+                    freed = Some(b.time);
+                }
+            }
+            assert!(freed.is_some_and(|t| t < 1.0), "{top}: {freed:?}");
+            assert!(b.at.y - 3.0 * b.radius > window.bottom());
+        }
     }
 
     #[test]

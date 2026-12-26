@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use needle_core::Notation;
+use needle_core::{Key, Notation, key::Naming};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -46,6 +46,9 @@ impl Effort {
 pub struct Settings {
     pub folders: Vec<PathBuf>,
     pub notation: Notation,
+    pub naming: Naming,
+    /// Show how far each sound is from this key.
+    pub target: Option<Key>,
     pub trust_labels: bool,
     /// Show the nearest key where none is clear.
     pub guess: bool,
@@ -54,6 +57,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// Flat black instead of the console.
     pub boring: bool,
+    /// Say what renaming can break before doing it.
+    pub warn_renaming: bool,
     pub effort: Effort,
     pub volume: f32,
     pub window: [f32; 2],
@@ -82,12 +87,15 @@ impl Default for Settings {
         Self {
             folders: Vec::new(),
             notation: Notation::Sharps,
+            naming: Naming::AsFound,
+            target: None,
             trust_labels: true,
             guess: false,
             autoplay: true,
             level_previews: false,
             reduce_motion: false,
             boring: false,
+            warn_renaming: true,
             effort: Effort::Balanced,
             volume: 0.8,
             window: [1240.0, 800.0],

@@ -1,6 +1,6 @@
 //! Which sounds are listed, and in what order. Pure logic, no drawing.
 
-use needle_core::{Analysis, Form, Key, Kind, Notation, Source, key::note_name};
+use needle_core::{Analysis, Guess, Form, Key, Kind, Notation, Source, key::{note_name, steps}};
 use needle_library::Entry;
 
 use crate::settings::Settings;
@@ -13,6 +13,8 @@ pub enum Column {
     Tempo,
     Length,
     Loudness,
+    /// Semitones to the target key.
+    Shift,
     Energy,
     Dance,
     Mood,
@@ -67,9 +69,27 @@ impl Reading<'_> {
         a.key(self.settings.trust_labels).map(|k| k.0)
     }
 
+    /// The key as it is to be named on screen. Filters and files go by the real one.
+    pub fn shown(&self, k: Key) -> Key {
+        k.named(self.settings.naming)
+    }
+
+    /// Semitones from this sound to the target key.
+    pub fn shift(&self, a: &Analysis) -> Option<i8> {
+        let target = self.settings.target?;
+        match self.key(a) {
+            Some(k) => Some(k.steps_to(target)),
+            None => a.note(self.settings.trust_labels).map(|n| steps(n.0, target.tonic)),
+        }
+    }
+
+    pub fn guess_text(&self, g: Guess) -> String {
+        g.key().map_or_else(|| g.show(self.settings.notation), |k| format!("{}?", self.shown(k).show(self.settings.notation)))
+    }
+
     /// Key, or the root note of a one-shot.
     pub fn key_text(&self, a: &Analysis) -> Option<String> {
-        self.key(a).map(|k| k.show(self.settings.notation)).or_else(|| a.note(self.settings.trust_labels).map(|n| note_name(n.0, self.settings.notation).to_string()))
+        self.key(a).map(|k| self.shown(k).show(self.settings.notation)).or_else(|| a.note(self.settings.trust_labels).map(|n| note_name(n.0, self.settings.notation).to_string()))
     }
 }
 
@@ -96,10 +116,10 @@ fn word_fits(word: &str, lower: &str, e: &Entry, r: &Reading) -> bool {
     if let Some((lo, hi)) = lower.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
         return r.tempo(a).is_some_and(|t| tempo_fits(t.0, (lo, hi), false));
     }
-    r.key(a).is_some_and(|k| {
+    r.key(a).is_some_and(|k| [k, r.shown(k)].into_iter().any(|k| {
         [Notation::Sharps, Notation::Flats].iter().any(|n| k.show(*n) == word || k.long_name(*n).replace(' ', "") == lower)
             || k.show(Notation::Camelot).eq_ignore_ascii_case(word)
-    })
+    }))
 }
 
 pub fn passes(e: &Entry, f: &Filter, words: &[(String, String)], r: &Reading) -> bool {
@@ -115,7 +135,7 @@ pub fn passes(e: &Entry, f: &Filter, words: &[(String, String)], r: &Reading) ->
     }
     if let Some(want) = f.key {
         let ok = match r.key(a) {
-            Some(k) => k == want || (f.neighbours && want.mixes_with(k)),
+            Some(k) => r.shown(k) == r.shown(want) || (f.neighbours && want.mixes_with(k)),
             // A one-shot fits when its note is the tonic or the fifth.
             None => a.note(r.settings.trust_labels).is_some_and(|n| n.0 == want.tonic || (f.neighbours && n.0 == (want.tonic + 7) % 12)),
         };
@@ -192,12 +212,14 @@ pub fn arrange(entries: &[Entry], names: &[u32], f: &Filter, sort: (Column, bool
         Some(match column {
             Column::Kind => r.kind(a) as u8 as f32 * 10.0 + a.form() as u8 as f32,
             Column::Key => match r.key(a) {
-                Some(k) => k.camelot_hour() as f32 * 2.0 + (k.mode == needle_core::Mode::Major) as u8 as f32,
+                Some(k) => r.shown(k).camelot_hour() as f32 * 2.0 + (r.shown(k).mode == needle_core::Mode::Major) as u8 as f32,
                 None => 100.0 + a.note(r.settings.trust_labels)?.0 as f32,
             },
             Column::Tempo => r.tempo(a)?.0,
             Column::Length => a.seconds,
             Column::Loudness => a.levels.lufs,
+            // Nearest first, whichever way.
+            Column::Shift => r.shift(a).map(|n| n.unsigned_abs() as f32 + if n > 0 { 0.5 } else { 0.0 })?,
             Column::Energy => a.character.energy,
             Column::Dance => a.character.dance,
             Column::Mood => a.character.mood,

@@ -86,6 +86,7 @@ impl App {
         }
         self.player.stop();
         self.leaving = None;
+        self.renaming = None;
         self.swap();
         self.sought = None;
         self.scroll_to_selected = true;

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, CornerRadius, Event, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use needle_core::{Analysis, Form, Kind, Notation};
+use needle_core::{Analysis, Form, Kind, Notation, key::Naming};
 use needle_library::{Entry, Library, export};
 
 use crate::correct::Taps;
@@ -16,6 +16,7 @@ use crate::desktop::tray::{self, Tray};
 use crate::desktop::{self, Desktop, News, link, quick};
 use crate::motion::{Motion, QUICK, SMOOTH};
 use crate::page::Page;
+use crate::rename::Renaming;
 use crate::player::Player;
 use crate::settings::{self, Effort, Settings};
 use crate::card::Cover;
@@ -138,6 +139,13 @@ pub struct App {
     ghost: Option<Ghost>,
     /// Waiting for a yes before these leave the library.
     pub leaving: Option<Vec<PathBuf>>,
+    pub renaming: Option<Renaming>,
+    /// Every renaming since the start, old names first, to undo them.
+    pub renamed: Vec<Vec<(PathBuf, PathBuf)>>,
+    /// The message that comes with a way to undo it.
+    pub undo_note: Option<String>,
+    /// The key wheel at the top sets what to pitch to rather than what to list.
+    aiming: bool,
     /// Where the selected row was last drawn.
     pub row_at: Rect,
 }
@@ -249,6 +257,10 @@ impl App {
             next: None,
             ghost: None,
             leaving: None,
+            renaming: None,
+            renamed: Vec::new(),
+            undo_note: None,
+            aiming: false,
             row_at: Rect::ZERO,
         };
         if app.settings.on_top {
@@ -400,6 +412,10 @@ impl App {
 
     pub fn say(&mut self, text: impl Into<String>) {
         self.message = Some((text.into(), Instant::now()));
+    }
+
+    pub fn last_said(&self) -> Option<String> {
+        self.message.as_ref().map(|m| m.0.clone())
     }
 
     pub fn refilter(&mut self) {
@@ -729,6 +745,12 @@ impl App {
         if self.leaving.is_some() {
             return self.answer_keys(ctx);
         }
+        if self.renaming.is_some() {
+            return self.rename_keys(ctx);
+        }
+        if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
+            self.ask_to_rename(None);
+        }
         let typing = ctx.egui_wants_keyboard_input();
         let search = egui::Id::unique("search");
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
@@ -814,6 +836,9 @@ impl App {
             }
             if !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace)) {
                 self.ask_to_remove(None);
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+                self.undo_rename();
             }
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
                 self.picked = self.rows.iter().copied().collect();
@@ -911,9 +936,31 @@ impl App {
         };
         let wide = |s: &str| 28.0 + s.chars().count() as f32 * 6.7;
         let r = widgets::lamp_button(ui, &mut self.motion, vec2(wide(&label).max(if small { 54.0 } else { 64.0 }), height), &label, self.filter.key.is_some(), LAMP);
-        let wheel = (crate::correct::room(&r) - 46.0).clamp(180.0, 268.0);
+        let wheel = (crate::correct::room(&r) - 82.0).clamp(180.0, 268.0);
         let shown = crate::correct::popup(&r, wheel.max(236.0)).show(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
+            let across = wheel.max(236.0);
+            ui.set_width(across);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (aiming, name, tip) in [(false, "List a key", "Narrows the list to one key"), (true, "Pitch to a key", "Shows how many semitones each sound is from one key")] {
+                    if widgets::lamp_button(ui, &mut self.motion, vec2((across - 6.0) / 2.0, 28.0), name, self.aiming == aiming, LAMP).tip(tip).clicked() {
+                        self.aiming = aiming;
+                    }
+                }
+            });
+            if self.aiming {
+                let target = self.settings.target;
+                if let Some(k) = ui.vertical_centered(|ui| widgets::key_wheel(ui, &mut self.motion, wheel, target, false, false, notation)).inner {
+                    self.aim((target != Some(k)).then_some(k));
+                }
+                ui.add_enabled_ui(target.is_some(), |ui| {
+                    if widgets::lamp_button(ui, &mut self.motion, vec2(across, 27.0), "Hide the steps", false, LAMP).clicked() {
+                        self.aim(None);
+                    }
+                });
+                return;
+            }
             if let Some(k) = widgets::key_wheel(ui, &mut self.motion, wheel, self.filter.key, self.filter.neighbours, true, notation) {
                 self.filter.key = (self.filter.key != Some(k)).then_some(k);
                 self.dirty = true;
@@ -994,6 +1041,20 @@ impl App {
                 }
             }
         });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for n in Naming::ALL {
+                let tip = match n {
+                    Naming::AsFound => "Major and minor, whichever was detected",
+                    Naming::Minor => "Names every major key by its relative minor: D shows as Bm. The detected key stays beside it.",
+                    Naming::Major => "Names every minor key by its relative major: Bm shows as D. The detected key stays beside it.",
+                };
+                if widgets::lamp_button(ui, &mut self.motion, vec2(92.0, 28.0), n.label(), self.settings.naming == n, LAMP).tip(tip).clicked() {
+                    self.settings.naming = n;
+                    self.dirty = true;
+                }
+            }
+        });
         ui.label(RichText::new("Analysis speed").color(QUIET));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1015,6 +1076,7 @@ impl App {
         if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.level_previews, "Turn loud previews down").tip("Plays everything at no more than −16 LUFS. Files are not changed.").changed() {
             self.apply_volume();
         }
+        deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.warn_renaming, "Warn before renaming files");
         if deck::switch(ui, &mut self.motion, 292.0, &mut self.settings.reduce_motion, "Reduce motion").changed() {
             self.motion.reduced = self.settings.reduce_motion;
         }
@@ -1048,7 +1110,7 @@ impl App {
                 1 => " and 1 correction".into(),
                 n => format!(" and {} corrections", grouped(n)),
             };
-            ui.label(RichText::new(format!("Results{fixes} are kept on this computer. Your sounds are never modified.")).color(QUIET).size(12.0));
+            ui.label(RichText::new(format!("Results{fixes} are kept on this computer. The sound in your files is never changed.")).color(QUIET).size(12.0));
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1290,7 +1352,8 @@ impl App {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ui = &mut ui;
         let (done, total) = self.lib.progress();
-        if self.message.as_ref().is_some_and(|m| m.1.elapsed() > Duration::from_secs(6)) {
+        let undo = self.undo_note.is_some() && self.undo_note == self.last_said() && !self.renamed.is_empty();
+        if self.message.as_ref().is_some_and(|m| m.1.elapsed() > Duration::from_secs(if undo { 15 } else { 6 })) {
             self.message = None;
         }
         let text = if let Some((m, _)) = &self.message {
@@ -1311,7 +1374,7 @@ impl App {
         if small {
             let actions = |ui: &mut Ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                self.foot_actions(ui, done < total);
+                if undo { self.undo_button(ui) } else { self.foot_actions(ui, done < total) }
                 self.progress(ui, done, total, true);
                 // What is left of the row is for words.
                 let rest = ui.available_rect_before_wrap();
@@ -1328,7 +1391,17 @@ impl App {
             return;
         }
         ui.label(RichText::new(text).color(ink).size(12.5));
+        if undo {
+            self.undo_button(ui);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.progress(ui, done, total, false));
+    }
+
+    fn undo_button(&mut self, ui: &mut Ui) {
+        let keys = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
+        if widgets::lamp_button(ui, &mut self.motion, vec2(56.0, 23.0), "Undo", false, LAMP).tip(format!("Give the files their old names ({keys})")).clicked() {
+            self.undo_rename();
+        }
     }
 
     fn progress(&mut self, ui: &mut Ui, done: usize, total: usize, small: bool) {
@@ -1579,6 +1652,7 @@ impl eframe::App for App {
         self.scenes(ui, painted, list.shrink(1.0));
         self.foot(ui, foot);
         self.confirm_removal(ui, list);
+        self.rename_sheet(ui, list);
 
         if self.dragging {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);

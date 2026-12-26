@@ -162,7 +162,7 @@ impl App {
         }
         // A flat card has no paper to crumple.
         if !flat() {
-            self.litter.keep(p, drawn, path, card, self.cover.of(path).cloned(), out);
+            self.litter.keep(p, drawn, path, card, ui.clip_rect(), self.cover.of(path).cloned(), out);
         }
         if let Some(text) = find {
             self.filter.text = text;

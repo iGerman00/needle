@@ -10,7 +10,7 @@
 
 ![The Needle window: a list of sounds with their key, BPM, length and loudness](docs/window.webp)
 
-Add a folder and Needle analyses it in the background. Search it, sort it, play it, and drag what you like into your DAW. Your sounds never leave your computer and are never changed. It works offline (except optional auto-updates)
+Add a folder and Needle analyses it in the background. Search it, sort it, play it, and drag what you like into your DAW. Your sounds never leave your computer, and Needle never changes what is in the files. It only renames them if you ask. It works offline (except optional auto-updates)
 
 **Download: [needle.igerman.cc](https://needle.igerman.cc)**
 
@@ -22,11 +22,15 @@ Add a folder and Needle analyses it in the background. Search it, sort it, play 
 | Play from the start | Shift Space |
 | Search, for example `kick`, `Am 128` or `120-126` | Ctrl/Cmd F |
 | Copy sounds, to paste into a DAW | Ctrl/Cmd C |
+| Rename the file, or add key and tempo to the names of several | F2 |
+| Undo renaming, until you quit | Ctrl/Cmd Z |
 | Remove from the library (the file stays) | Delete |
 | Clear every filter | Esc |
 | Close the window on a Mac | Cmd W |
 
 Click a key, tempo or type to correct it.
+
+To match keys, settings can name every key as minor or as major, so that relative keys look the same. Pitch to a key, under the Key button, shows how many semitones each sound is from it.
 
 Closing the window keeps Needle in the tray. Settings can change that, or send it there when minimized too.
 

@@ -49,8 +49,10 @@ impl Genie {
         let known = self.out.iter().position(|p| p.owner == button.id);
         if let Some(shown) = shown {
             let layer = shown.response.layer_id;
-            let shapes = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
-            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, button.rect), rect: shown.response.rect, shapes, sheet: None, seen: now };
+            let shapes: Vec<ClippedShape> = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().cloned().collect())).unwrap_or_default();
+            // With its shadow, which has to go down the funnel too.
+            let seen: Rect = shapes.iter().map(|s| s.shape.visual_bounding_rect().intersect(s.clip_rect)).filter(|r| r.is_positive()).fold(shown.response.rect, Rect::union);
+            let popup = Popup { owner: button.id, funnel: Funnel::new(shown.response.rect, seen, button.rect), rect: shown.response.rect, shapes, sheet: None, seen: now };
             let i = known.unwrap_or_else(|| {
                 m.forget(key);
                 self.out.len()
@@ -132,13 +134,17 @@ struct Funnel {
     /// Which way the popup lies from the button.
     sign: f32,
     edge: f32,
+    /// How far the near side lies behind the edge, where the popup covers the button.
+    behind: f32,
     length: f32,
+    /// How far the last of the shadow has to go.
+    reach: f32,
     wide: (f32, f32),
     mouth: (f32, f32),
 }
 
 impl Funnel {
-    fn new(popup: Rect, button: Rect) -> Self {
+    fn new(popup: Rect, seen: Rect, button: Rect) -> Self {
         let sideways = popup.right() <= button.left() + 1.0 || popup.left() >= button.right() - 1.0;
         let after = if sideways { popup.center().x > button.center().x } else { popup.center().y > button.center().y };
         let (edge, far, near, wide, middle, room) = match (sideways, after) {
@@ -148,7 +154,16 @@ impl Funnel {
             (false, false) => (button.top(), popup.top(), popup.bottom(), popup.x_range(), button.center().x, button.width()),
         };
         let half = (room * 0.32).min(16.0);
-        Self { sideways, sign: if after { 1.0 } else { -1.0 }, edge, length: (far - edge).abs().max((near - edge).abs()).max(1.0), wide: (wide.min, wide.max), mouth: (middle - half, middle + half) }
+        let sign = if after { 1.0 } else { -1.0 };
+        let behind = ((near - edge) * sign).min(0.0);
+        let length = ((far - edge) * sign - behind).max(1.0);
+        let last = match (sideways, after) {
+            (true, true) => seen.right(),
+            (true, false) => seen.left(),
+            (false, true) => seen.bottom(),
+            (false, false) => seen.top(),
+        };
+        Self { sideways, sign, edge, behind, length, reach: ((last - edge) * sign - behind).max(length), wide: (wide.min, wide.max), mouth: (middle - half, middle + half) }
     }
 
     fn along(&self, p: Pos2) -> f32 {
@@ -163,16 +178,17 @@ impl Funnel {
         };
         // The near end narrows first, then the rest is drawn down through it.
         let pinch = ease(gone / 0.5);
-        let pulled = ease((gone - 0.22) / 0.78) * self.length * 1.04;
-        let along = self.along(p);
-        // Nothing passes the button; what gets there is inside it. Where there is no
-        // room beside the button the popup covers it, so some comes from behind.
+        let pulled = ease((gone - 0.22) / 0.78) * self.reach * 1.04;
+        // Where there is no room beside the button the popup covers it. It still goes in
+        // as one piece, through a mouth that moves from its near side to the button.
+        let along = self.along(p) - self.behind;
+        // Nothing passes the mouth; what gets there is inside it.
         let along = if along >= 0.0 { (along - pulled).max(0.0) } else { (along + pulled).min(0.0) };
         let narrow = pinch * (1.0 - ease(along.abs() / self.length));
         let (from, to) = (lerp(self.wide.0..=self.mouth.0, narrow), lerp(self.wide.1..=self.mouth.1, narrow));
         let across = if self.sideways { p.y } else { p.x };
         let across = from + (across - self.wide.0) / (self.wide.1 - self.wide.0).max(1.0) * (to - from);
-        let along = self.edge + along * self.sign;
+        let along = self.edge + (along + self.behind * (1.0 - ease(gone))) * self.sign;
         if self.sideways { pos2(along, across) } else { pos2(across, along) }
     }
 
@@ -263,18 +279,22 @@ mod tests {
         let button = Rect::from_min_max(pos2(200.0, 100.0), pos2(240.0, 130.0));
         for popup in [[(100.0, 136.0), (300.0, 500.0)], [(100.0, 0.0), (300.0, 94.0)], [(0.0, 20.0), (194.0, 220.0)], [(246.0, 20.0), (400.0, 220.0)], [(60.0, 10.0), (330.0, 180.0)], [(150.0, 90.0), (420.0, 400.0)]] {
             let popup = Rect::from_min_max(popup[0].into(), popup[1].into());
-            let f = Funnel::new(popup, button);
-            for p in [popup.min, popup.max, popup.center(), popup.right_top()] {
+            let shadow = popup.expand(24.0);
+            let f = Funnel::new(popup, shadow, button);
+            for p in [popup.min, popup.max, popup.center(), popup.right_top(), shadow.center_top(), shadow.center_bottom(), shadow.left_center(), shadow.right_center()] {
                 assert!(f.place(p, 0.0).distance(p) < 0.01, "{popup:?}");
                 // Shut, all of it is within the button, whichever side it came from.
                 assert!(button.expand(0.5).contains(f.place(p, 1.0)), "{popup:?}");
+                // And nothing is left to vanish at once when it is taken away.
+                let left = f.place(p, 0.985);
+                assert!((if f.sideways { left.x } else { left.y } - f.edge).abs() < 1.0, "{popup:?} {left:?}");
             }
         }
     }
 
     #[test]
     fn slicing_keeps_every_triangle_whole() {
-        let f = Funnel::new(Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)), Rect::from_min_max(pos2(80.0, -30.0), pos2(120.0, -6.0)));
+        let f = Funnel::new(Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 200.0)), Rect::NOTHING, Rect::from_min_max(pos2(80.0, -30.0), pos2(120.0, -6.0)));
         let v = |x: f32, y: f32| Vertex { pos: pos2(x, y), uv: pos2(0.0, 0.0), color: egui::Color32::WHITE };
         for corners in [[v(0.0, 0.0), v(200.0, 90.0), v(20.0, 200.0)], [v(0.0, 50.0), v(100.0, 50.0), v(0.0, 180.0)], [v(0.0, 0.0), v(100.0, 60.0), v(0.0, 60.0)], [v(5.0, 7.0), v(9.0, 7.0), v(9.0, 9.0)]] {
             let mut m = Mesh { indices: Vec::new(), vertices: corners.to_vec(), texture_id: Default::default() };

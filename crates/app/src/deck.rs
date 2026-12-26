@@ -190,8 +190,18 @@ pub fn switch(ui: &mut Ui, m: &mut Motion, width: f32, on: &mut bool, text: impl
     }
     let x = m.to((r.id, "switch"), *on as u8 as f32, Feel(24.0, 0.82)).clamp(0.0, 1.0);
     let down = m.to((r.id, "down"), r.is_pointer_button_down_on() as u8 as f32, QUICK).clamp(0.0, 1.0);
-    let p = ui.painter();
-    p.text(rect.left_center(), Align2::LEFT_CENTER, text, body(13.5), LEGEND);
+    // Its parts lie on top of each other and would show through if each were faded, so a
+    // greyed out one is drawn whole and then covered with some of the popup's own color.
+    let mut whole = ui.painter().clone();
+    let faded = if ui.is_enabled() { 1.0 } else { ui.visuals().disabled_alpha() };
+    whole.set_opacity(whole.opacity() / faded);
+    let p = &whole;
+    let cover = |track: Rect| {
+        if faded < 1.0 {
+            p.rect_filled(track.expand(3.0), 0, ui.visuals().window_fill.gamma_multiply(1.0 - faded));
+        }
+    };
+    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, text, body(13.5), LEGEND);
     if flat() {
         let track = Rect::from_center_size(pos2(rect.right() - 21.0, rect.center().y), vec2(40.0, 22.0));
         let hover = m.to((r.id, "hover"), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);
@@ -205,6 +215,7 @@ pub fn switch(ui: &mut Ui, m: &mut Motion, width: f32, on: &mut bool, text: impl
         if r.has_focus() {
             p.rect_stroke(track.expand(2.5), CornerRadius::same(13), Stroke::new(1.5, LAMP), StrokeKind::Outside);
         }
+        cover(track);
         return r.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(52.0, 21.0));
@@ -227,6 +238,7 @@ pub fn switch(ui: &mut Ui, m: &mut Motion, width: f32, on: &mut bool, text: impl
     if r.has_focus() {
         p.rect_stroke(track.expand(2.5), CornerRadius::same(12), Stroke::new(1.5, LAMP), StrokeKind::Outside);
     }
+    cover(track);
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

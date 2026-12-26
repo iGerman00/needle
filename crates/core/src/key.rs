@@ -49,6 +49,33 @@ impl Notation {
     }
 }
 
+/// Which of two relative keys to name. They share every note, so either will do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Naming {
+    #[default]
+    AsFound,
+    Minor,
+    Major,
+}
+
+impl Naming {
+    pub const ALL: [Naming; 3] = [Self::AsFound, Self::Minor, Self::Major];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AsFound => "As detected",
+            Self::Minor => "All minor",
+            Self::Major => "All major",
+        }
+    }
+}
+
+/// The shortest way from one pitch class to another, in semitones: -5..=6.
+pub fn steps(from: u8, to: u8) -> i8 {
+    let up = ((to + 12 - from % 12) % 12) as i8;
+    if up > 6 { up - 12 } else { up }
+}
+
 impl Key {
     pub const fn new(tonic: u8, mode: Mode) -> Self {
         Self { tonic: tonic % 12, mode }
@@ -82,6 +109,20 @@ impl Key {
             Mode::Major => Self::new(self.tonic + 9, Mode::Minor),
             Mode::Minor => Self::new(self.tonic + 3, Mode::Major),
         }
+    }
+
+    pub fn named(self, naming: Naming) -> Self {
+        match naming {
+            Naming::Minor if self.mode == Mode::Major => self.relative(),
+            Naming::Major if self.mode == Mode::Minor => self.relative(),
+            _ => self,
+        }
+    }
+
+    /// Semitones to pitch this by, so that it shares its notes with `target`.
+    pub fn steps_to(self, target: Self) -> i8 {
+        let me = if self.mode == target.mode { self } else { self.relative() };
+        steps(me.tonic, target.tonic)
     }
 
     /// Same key, its relative, or a fifth either way: the harmonic-mixing set.
@@ -138,6 +179,24 @@ mod tests {
         }
         assert_eq!(Key::new(0, Mode::Major).show(Notation::OpenKey), "1d");
         assert_eq!(Key::new(9, Mode::Minor).show(Notation::OpenKey), "1m");
+    }
+
+    #[test]
+    fn pitching_goes_the_short_way() {
+        let (d, bm, gsm) = (Key::new(2, Mode::Major), Key::new(11, Mode::Minor), Key::new(8, Mode::Minor));
+        assert_eq!(d.named(Naming::Minor), bm);
+        assert_eq!(bm.named(Naming::Major), d);
+        assert_eq!(bm.named(Naming::Minor), bm);
+        assert_eq!(d.named(Naming::AsFound), d);
+        assert_eq!(bm.steps_to(gsm), -3);
+        assert_eq!(d.steps_to(gsm), -3);
+        assert_eq!(gsm.steps_to(d), 3);
+        for (a, b) in (0..24).flat_map(|a| (0..24).map(move |b| (Key::from_index(a), Key::from_index(b)))) {
+            let n = a.steps_to(b);
+            assert!((-5..=6).contains(&n));
+            let moved = Key::new((a.tonic as i8 + n).rem_euclid(12) as u8, a.mode);
+            assert!(moved == b || moved.relative() == b);
+        }
     }
 
     #[test]

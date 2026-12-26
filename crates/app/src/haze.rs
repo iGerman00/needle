@@ -12,7 +12,7 @@ use eframe::glow::{self, HasContext as _};
 use crate::burn::{Copy, Drawing, make};
 
 /// How far out of focus a popup starts, in points.
-const BLUR: f32 = 15.0;
+const BLUR: f32 = 60.0;
 /// And how large, growing out of the spot nearest its button.
 const SMALL: f32 = 0.9;
 
@@ -115,9 +115,9 @@ void main() {
     float all = 0.0;
     vec2 from = pivot + (gl_FragCoord.xy - pivot) / grown;
     // Samples along a sunflower's spiral, fewer towards the rim.
-    for (int i = 0; i < 48; i++) {
+    for (int i = 0; i < 128; i++) {
         float n = float(i) + 0.5;
-        float r = sqrt(n / 48.0);
+        float r = sqrt(n / 128.0);
         float a = n * 2.39996;
         float weight = exp(-2.2 * r * r);
         vec2 p = from + vec2(cos(a), sin(a)) * r * blur;

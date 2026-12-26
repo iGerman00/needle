@@ -72,6 +72,15 @@ impl Fixes {
         }
     }
 
+    /// A file was renamed, and its correction goes along.
+    pub fn follow(&mut self, from: &Path, to: &Path, size: u64) {
+        let fix = self.get(from, size);
+        self.by_path.remove(from.to_string_lossy().as_ref());
+        if !fix.is_empty() {
+            self.set(to, size, fix);
+        }
+    }
+
     /// Written beside the target, then swapped in, so a crash cannot leave half a file.
     pub fn save(&self) -> io::Result<()> {
         let Some(file) = &self.file else { return Ok(()) };

@@ -22,6 +22,8 @@ struct Columns {
     kind: Option<Rect>,
     key: Rect,
     tempo: Rect,
+    /// Semitones to the target key.
+    shift: Option<Rect>,
     length: Option<Rect>,
     loudness: Option<Rect>,
     /// The key written the other way: 4A beside Fm.
@@ -33,7 +35,7 @@ struct Columns {
 const TRAITS: [(&str, Column); 3] = [("Energy", Column::Energy), ("Dance", Column::Dance), ("Mood", Column::Mood)];
 
 impl Columns {
-    fn new(row: Rect, checking: bool) -> Self {
+    fn new(row: Rect, checking: bool, target: bool) -> Self {
         let mut right = row.right() - 14.0;
         let mut take = |w: f32| {
             let r = Rect::from_min_max(pos2(right - w, row.top()), pos2(right, row.bottom()));
@@ -41,7 +43,7 @@ impl Columns {
             r
         };
         let w = row.width();
-        let loudness = (w > 690.0 && !checking).then(|| take(62.0));
+        let loudness = (w > if target { 752.0 } else { 690.0 } && !checking).then(|| take(62.0));
         let length = (w > 560.0 && !checking).then(|| take(62.0));
         let traits = (w > 560.0 && checking).then(|| {
             let [c, b, a] = [58.0; 3].map(&mut take);
@@ -49,11 +51,12 @@ impl Columns {
         });
         let tempo = take(58.0);
         let other_key = (w > 460.0 && checking).then(|| take(52.0));
+        let shift = target.then(|| take(if w > 460.0 { 62.0 } else { 52.0 }));
         let key = take(78.0);
         let kind = (w > if checking { 760.0 } else { 460.0 }).then(|| take(92.0));
         let wave = Rect::from_min_size(pos2(row.left() + 34.0, row.top()), vec2(if w > 620.0 { 84.0 } else { 0.0 }, row.height()));
         let name = Rect::from_min_max(pos2(wave.right() + if w > 620.0 { 12.0 } else { 0.0 }, row.top()), pos2(right - 10.0, row.bottom()));
-        Self { wave, name, kind, key, tempo, length, loudness, other_key, traits }
+        Self { wave, name, kind, key, tempo, shift, length, loudness, other_key, traits }
     }
 }
 
@@ -114,7 +117,7 @@ impl App {
     }
 
     fn list_head(&mut self, ui: &mut Ui, rect: Rect) {
-        let c = Columns::new(rect, self.settings.checking);
+        let c = Columns::new(rect, self.settings.checking, self.settings.target.is_some());
         let head = |app: &mut App, r: Rect, name: &str, column: Column, right: bool| {
             let hit = ui.interact(r, egui::Id::unique(("head", name)), Sense::click());
             hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Sort by {name}")));
@@ -149,6 +152,10 @@ impl App {
         }
         head(self, c.key, "Key", Column::Key, false);
         head(self, c.tempo, "BPM", Column::Tempo, true);
+        if let (Some(r), Some(k)) = (c.shift, self.settings.target) {
+            let name = format!("to {}", self.reading().shown(k).show(self.settings.notation));
+            head(self, r, &name, Column::Shift, true);
+        }
         if let Some(r) = c.length {
             head(self, r, "Length", Column::Length, true);
         }
@@ -172,7 +179,7 @@ impl App {
         let r = ui.interact(rect, egui::Id::unique(("row", id)), Sense::click_and_drag());
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.selected == Some(id), &name));
         let hover = self.motion.to(("row hover", id), r.hovered() as u8 as f32, QUICK).clamp(0.0, 1.0);
-        let c = Columns::new(rect, self.settings.checking);
+        let c = Columns::new(rect, self.settings.checking, self.settings.target.is_some());
         let is_playing = self.player.playing() && self.player.path.as_ref() == Some(&path);
         let is_loaded = self.player.path.as_ref() == Some(&path);
         let p = ui.painter();
@@ -197,7 +204,7 @@ impl App {
         let over = galley.size().x > c.name.width();
         clip.galley(pos2(c.name.left(), mid - galley.size().y / 2.0), galley, LEGEND);
         if over {
-            let base = if self.selected == Some(id) { mix(well(), LAMP, 0.17) } else { mix(well(), egui::Color32::WHITE, hover * 0.05) };
+            let base = if self.selected == Some(id) { mix(well(), LAMP, 0.17) } else if self.picked.contains(&id) { mix(well(), LAMP, 0.11) } else { mix(well(), egui::Color32::WHITE, hover * 0.05) };
             let edge = Rect::from_min_max(pos2(c.name.right() - 26.0, rect.top() + 2.0), pos2(c.name.right(), rect.bottom() - 2.0));
             p.add(egui::Shape::gradient_rect(edge, egui::Direction::LeftToRight, [egui::Color32::TRANSPARENT, base]));
         }
@@ -234,7 +241,7 @@ impl App {
                     p.with_clip_rect(k.intersect(ui.clip_rect())).text(pos2(k.left(), mid), Align2::LEFT_CENTER, text, legend(13.0), fade(if sure { QUIET } else { FAINT }));
                 }
                 if let Some(text) = reading.key_text(a) {
-                    let (hour, color) = match reading.key(a) {
+                    let (hour, color) = match reading.key(a).map(|k| reading.shown(k)) {
                         Some(k) => (k.camelot_hour() as f32, hour_color(k.camelot_hour(), k.mode == Mode::Minor)),
                         None => (12.0, cap_face()),
                     };
@@ -243,15 +250,23 @@ impl App {
                     } else {
                         p.circle_filled(pos2(c.key.left() + 8.0, mid), 2.4, fade(QUIET));
                     }
-                    p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, text, legend(14.5), fade(LEGEND));
+                    let written = p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, text, legend(14.5), fade(LEGEND));
+                    // Named as its relative: what it really is stays beside it.
+                    if let Some(k) = reading.key(a).filter(|k| reading.shown(*k) != *k) {
+                        p.text(pos2(written.right() + 5.0, mid + 0.5), Align2::LEFT_CENTER, k.show(self.settings.notation), legend(11.5), fade(FAINT));
+                    }
                 } else if let Some(g) = a.guess(self.settings.trust_labels).filter(|_| self.settings.guess || self.guessed.contains(&path)) {
                     p.circle_stroke(pos2(c.key.left() + 8.0, mid), 5.5, Stroke::new(1.2, fade(FAINT)));
-                    p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, g.show(self.settings.notation), legend(14.5), fade(FAINT));
+                    p.text(pos2(c.key.left() + 23.0, mid), Align2::LEFT_CENTER, reading.guess_text(g), legend(14.5), fade(FAINT));
                 }
                 if let Some((bpm, _)) = reading.tempo(a) {
                     p.text(pos2(c.tempo.right(), mid), Align2::RIGHT_CENTER, show_bpm(bpm), legend(14.5), fade(LEGEND));
                 }
-                if let (Some(r), Some(k)) = (c.other_key, reading.key(a)) {
+                if let (Some(r), Some(n)) = (c.shift, reading.shift(a)) {
+                    let (text, ink) = if n == 0 { ("0".into(), LAMP) } else { (format!("{n:+}").replace('-', "−"), LEGEND) };
+                    p.text(pos2(r.right(), mid), Align2::RIGHT_CENTER, text, legend(14.5), fade(ink));
+                }
+                if let (Some(r), Some(k)) = (c.other_key, reading.key(a).map(|k| reading.shown(k))) {
                     p.text(pos2(r.left(), mid), Align2::LEFT_CENTER, k.show(self.settings.notation.other()), legend(13.5), fade(QUIET));
                 }
                 for (r, v) in c.traits.into_iter().flatten().zip([a.character.energy, a.character.dance, a.character.mood]) {
@@ -319,6 +334,13 @@ impl App {
             if item(ui, "Find similar sounds", ready) {
                 self.find_similar(id);
             }
+            if let Some(k) = status.ready().and_then(|a| self.reading().key(a)) {
+                let name = self.reading().shown(k).show(self.settings.notation);
+                let on = self.settings.target.is_some_and(|t| t.steps_to(k) == 0);
+                if item(ui, &if on { format!("Stop pitching to {name}") } else { format!("Show steps to {name}") }, true) {
+                    self.aim(if on { None } else { Some(k) });
+                }
+            }
             ui.separator();
             if self.settings.checking && item(ui, "Add to library", true) {
                 let ids = self.targets(id);
@@ -334,6 +356,9 @@ impl App {
             }
             if item(ui, "Copy path", true) {
                 ui.ctx().copy_text(path.display().to_string());
+            }
+            if item(ui, "Rename…", true) {
+                self.ask_to_rename(Some(id));
             }
             if item(ui, reveal_label(), true) {
                 self.reveal(id);

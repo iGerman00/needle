@@ -113,6 +113,57 @@ fn corrections_outlive_the_cache_and_a_move() {
 }
 
 #[test]
+fn renamed_sounds_keep_everything() {
+    use needle_core::{Fix, Key, Mode, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let (sounds, fixes, cache) = (dir.path().join("sounds"), dir.path().join("corrections.json"), dir.path().join("cache.redb"));
+    std::fs::create_dir_all(&sounds).unwrap();
+    for (i, n) in ["a.wav", "b.wav", "c.wav"].iter().enumerate() {
+        tone(&sounds.join(n), 220.0 + 110.0 * i as f32);
+    }
+    let alone = dir.path().join("alone.wav");
+    tone(&alone, 500.0);
+    let mut lib = open(&cache);
+    lib.keep_fixes_in(&fixes);
+    let root = lib.add(&sounds);
+    let single = lib.add(&alone);
+    while lib.entries.len() < 4 {
+        lib.poll();
+    }
+    // Renamed while still being analysed: every answer must reach the right sound.
+    let (b, b2) = (sounds.join("b.wav"), sounds.join("lead F#m 128bpm.wav"));
+    let (done, failed) = needle_library::rename::rename(&[(b.clone(), b2.clone()), (alone.clone(), dir.path().join("solo.wav"))]);
+    assert!(failed.is_empty());
+    lib.follow(&done).unwrap();
+    lib.rescan(root);
+    settle(&mut lib);
+    assert_eq!(lib.entries.len(), 4);
+    assert_eq!(lib.find(&b), None);
+    let i = lib.find(&b2).unwrap();
+    assert!((lib.entries[i].status.ready().unwrap().pitch_hz.unwrap() - 330.0).abs() < 3.0);
+    assert_eq!(lib.roots[single].as_ref().unwrap().path, dir.path().join("solo.wav"));
+
+    // And afterwards, with a correction, there and back.
+    let key = Key::new(1, Mode::Minor);
+    lib.fix(&[i], |a| Fix { key: Some(key), ..a.fix }).unwrap();
+    let (done, _) = needle_library::rename::rename(&[(b2.clone(), b.clone())]);
+    lib.follow(&done).unwrap();
+    assert_eq!(lib.entries[i].name, "b.wav");
+    let a = lib.entries[i].status.ready().unwrap();
+    assert_eq!((a.hint.bpm, a.key(true)), (None, Some((key, Source::You))));
+    assert_eq!(lib.fix_count(), 1);
+    drop(lib);
+
+    let mut lib = open(&cache);
+    lib.keep_fixes_in(&fixes);
+    lib.set_paused(true);
+    lib.add(&sounds);
+    settle(&mut lib);
+    let i = lib.find(&b).unwrap();
+    assert_eq!(lib.entries[i].status.ready().unwrap().key(true), Some((key, Source::You)), "known without another analysis");
+}
+
+#[test]
 fn checked_sounds_leave_no_trace_until_kept() {
     use needle_core::{Fix, Key, Mode, Source};
     let dir = tempfile::tempdir().unwrap();

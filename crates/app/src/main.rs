@@ -15,6 +15,7 @@ mod motion;
 mod page;
 mod player;
 mod remove;
+mod rename;
 mod settings;
 mod stage;
 mod strip;

@@ -310,9 +310,12 @@ impl App {
 
         let guess = a.and_then(|a| self.guess(a));
         let offer = guess.is_none() && a.is_some_and(|a| a.guess(trust).is_some());
-        let key_text = a.and_then(|a| a.key(trust).map(|k| k.0.show(notation)).or_else(|| a.note(trust).map(|n| note_name(n.0, notation).to_string())).or(guess.map(|g| g.show(notation))));
+        let key_text = a.and_then(|a| self.reading().key_text(a).or(guess.map(|g| self.reading().guess_text(g))));
         let bpm = a.and_then(|a| a.bpm(trust));
+        // Named as its relative: say what it was heard as.
+        let was = a.and_then(|a| self.reading().key(a)).filter(|k| self.reading().shown(*k) != *k).map(|k| format!("same as {}", k.show(notation)));
         let under = match a {
+            _ if let Some(was) = &was => was,
             _ if guess.is_some() => "guess",
             _ if offer => "no clear key",
             Some(a) if a.fix.keyless => "no key",
@@ -381,7 +384,7 @@ impl App {
         }
         let c = pos2(area.left() + 46.0, area.top() + 50.0);
         let guess = analysis.and_then(|a| self.guess(a));
-        let near = key.map(|k| k.0).or(guess.and_then(Guess::key));
+        let near = key.map(|k| k.0).or(guess.and_then(Guess::key)).map(|k| self.reading().shown(k));
         let hour = near.map_or(12.0, |k| k.camelot_hour() as f32);
         // Turn the short way round.
         let before = self.knob_turn;
@@ -405,10 +408,12 @@ impl App {
         let x = area.left() + 100.0;
         let clip = p.with_clip_rect(Rect::from_min_max(area.min, pos2(split - 6.0, area.max.y)).intersect(ui.clip_rect()));
         let offer = analysis.and_then(|a| a.guess(trust));
+        let reading = self.reading();
         let (big, small) = match (key, note) {
+            (Some((k, _)), _) if reading.shown(k) != k => (reading.shown(k).show(notation), format!("same as {}", k.show(notation))),
             (Some((k, _)), _) => (k.show(notation), if notation == Notation::Camelot || notation == Notation::OpenKey { k.long_name(notation) } else { k.show(Notation::Camelot) }),
             (None, Some((n, _))) => (note_name(n, notation).to_string(), "root note".into()),
-            _ if let Some(g) = guess => (g.show(notation), if g.key().is_some() { "nearest key".into() } else { "nearest note".into() }),
+            _ if let Some(g) = guess => (reading.guess_text(g), if g.key().is_some() { "nearest key".into() } else { "nearest note".into() }),
             _ if analysis.is_some_and(|a| a.fix.keyless) => ("–".into(), "no key".into()),
             _ => ("–".into(), if analysis.is_some() { "no clear key".into() } else { "key".into() }),
         };
@@ -418,7 +423,7 @@ impl App {
             let conflict = trust && a.key_conflict();
             let heard = a.heard_key;
             let (text, ink) = match key.map(|k| k.1).or(note.map(|n| n.1)) {
-                Some(_) if conflict => (heard.map_or(String::new(), |h| format!("sounds {}", h.value.show(notation))), LAMP),
+                Some(_) if conflict => (heard.map_or(String::new(), |h| format!("sounds {}", self.reading().shown(h.value).show(notation))), LAMP),
                 Some(Source::Name) => ("from name".into(), QUIET),
                 Some(Source::Tag) => ("from tag".into(), QUIET),
                 Some(Source::You) => ("set by you".into(), QUIET),
